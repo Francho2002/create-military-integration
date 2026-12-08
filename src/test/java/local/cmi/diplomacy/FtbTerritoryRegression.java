@@ -209,41 +209,47 @@ public final class FtbTerritoryRegression {
                 "incoming unilateral hostility does not globally change the defender's Relation");
 
         var home = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM_A, null,
-                true, false, false, false);
-        check(FtbTerritoryAdapter.defensiveCombatDecision(home, OWNER_A,
-                        id("20000000-0000-4000-8000-000000000002"), true, true, true,
+                true, true, false, false);
+        var intruder = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM_A, null,
+                false, false, false, false);
+        UUID intruderOwner = id("20000000-0000-4000-8000-000000000002");
+        check(FtbTerritoryAdapter.defensiveCombatDecision(home, intruder, OWNER_A,
+                        intruderOwner, true, true, Relation.ENEMY, true,
                         FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE),
-                "incoming hostility authorizes contextual defense on the confirmed owner's own territory");
-        check(!FtbTerritoryAdapter.defensiveCombatDecision(home, OWNER_A,
-                        id("20000000-0000-4000-8000-000000000002"), true, true, false,
+                "a team member reported ally=true by FTB can defend against a hostile intruder on their own claim");
+        check(!FtbTerritoryAdapter.defensiveCombatDecision(home, intruder, OWNER_A,
+                        intruderOwner, true, true, Relation.ENEMY, false,
                         FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE),
                 "revoked or absent incoming hostility revokes defensive authority immediately");
-        check(!FtbTerritoryAdapter.defensiveCombatDecision(home, OWNER_A,
-                        id("20000000-0000-4000-8000-000000000002"), true, false, true,
+        check(!FtbTerritoryAdapter.defensiveCombatDecision(home, intruder, OWNER_A,
+                        intruderOwner, true, false, Relation.ENEMY, true,
                         FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE),
                 "defensive authority does not extend outside the defender's own effective claim team");
         check(!FtbTerritoryAdapter.defensiveCombatDecision(
                         new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM_A, null,
-                                false, false, true, true), OWNER_A,
-                        id("20000000-0000-4000-8000-000000000002"), true, true, true,
+                                false, false, true, true), intruder, OWNER_A,
+                        intruderOwner, true, true, Relation.ENEMY, true,
                         FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE),
                 "a third-party or non-member claim is not treated as the defender's home territory");
-        check(!FtbTerritoryAdapter.defensiveCombatDecision(home, OWNER_A,
-                        id("20000000-0000-4000-8000-000000000002"), false, true, true,
+        check(!FtbTerritoryAdapter.defensiveCombatDecision(home, intruder, OWNER_A,
+                        intruderOwner, false, true, Relation.ENEMY, true,
                         FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE),
                 "unconfirmed Sable ownership cannot receive defensive authority");
-        check(!FtbTerritoryAdapter.defensiveCombatDecision(home, OWNER_A, null, true, true, true,
+        check(!FtbTerritoryAdapter.defensiveCombatDecision(home, intruder, OWNER_A, null, true, true,
+                        Relation.ENEMY, true,
                         FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE),
                 "unknown hostile owner fails closed");
         check(!FtbTerritoryAdapter.defensiveCombatDecision(
                         new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM_A, null,
-                                true, true, true, true), OWNER_A,
-                        id("20000000-0000-4000-8000-000000000002"), true, true, true,
+                                true, true, true, true),
+                        new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM_A, null,
+                                false, true, true, true), OWNER_A,
+                        intruderOwner, true, true, Relation.FRIEND, true,
                         FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE),
                 "native allies remain protected from defensive targeting");
         check(!FtbTerritoryAdapter.defensiveCombatDecision(
                         FtbTerritoryAdapter.Territory.state(FtbTerritoryAdapter.Status.CLAIMED_IDENTITY_UNKNOWN),
-                        OWNER_A, id("20000000-0000-4000-8000-000000000002"), true, false, true,
+                        intruder, OWNER_A, intruderOwner, true, false, Relation.UNKNOWN, true,
                         FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE),
                 "unknown territory owner cannot grant defensive authority");
         check(FtbDiplomacyAdapter.hasDirectedHostility(TEAM_B, TEAM_A, attacker, defender) &&
@@ -322,7 +328,7 @@ public final class FtbTerritoryRegression {
         return new FtbDiplomacyAdapter.TeamSnapshot(id, true, allies, hostiles, contradictory, nativeAlly);
     }
 
-    private static FTBChunksAPI.API api(boolean loaded, Function<ChunkDimPos, ClaimedChunk> lookup) {
+    static FTBChunksAPI.API api(boolean loaded, Function<ChunkDimPos, ClaimedChunk> lookup) {
         ClaimedChunkManager manager = proxy(ClaimedChunkManager.class, (method, args) ->
                 method.getName().equals("getChunk") ? lookup.apply((ChunkDimPos) args[0]) : defaultValue(method.getReturnType()));
         return proxy(FTBChunksAPI.API.class, (method, args) -> switch (method.getName()) {
@@ -363,6 +369,32 @@ public final class FtbTerritoryRegression {
         return proxy(ClaimedChunk.class, (method, args) -> switch (method.getName()) {
             case "getPos" -> dimPos;
             case "getTeamData" -> teamData;
+            default -> defaultValue(method.getReturnType());
+        });
+    }
+
+    /** API proxy whose membership flags are evaluated per queried player UUID, like FTB's public API. */
+    static ClaimedChunk claimForPlayers(ResourceKey<Level> dimension, ChunkPos pos, UUID teamId,
+                                        Set<UUID> members, Set<UUID> allies,
+                                        boolean pvp, boolean explosions) {
+        ChunkDimPos dimPos = new ChunkDimPos(dimension, pos);
+        Team team = proxy(Team.class, (method, args) -> switch (method.getName()) {
+            case "getId" -> teamId;
+            case "isValid" -> true;
+            default -> defaultValue(method.getReturnType());
+        });
+        ChunkTeamData data = proxy(ChunkTeamData.class, (method, args) -> switch (method.getName()) {
+            case "getTeam" -> team;
+            case "isTeamMember" -> args.length > 0 && members.contains(args[0]);
+            // FTB Chunks' implementation treats team members as allies for claim checks.
+            case "isAlly" -> args.length > 0 && (members.contains(args[0]) || allies.contains(args[0]));
+            case "allowPVP" -> pvp;
+            case "canExplosionsDamageTerrain" -> explosions;
+            default -> defaultValue(method.getReturnType());
+        });
+        return proxy(ClaimedChunk.class, (method, args) -> switch (method.getName()) {
+            case "getPos" -> dimPos;
+            case "getTeamData" -> data;
             default -> defaultValue(method.getReturnType());
         });
     }

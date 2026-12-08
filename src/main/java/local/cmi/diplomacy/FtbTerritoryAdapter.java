@@ -145,24 +145,42 @@ public final class FtbTerritoryAdapter {
 
     /**
      * Context-only defensive authority. It permits combat against a currently hostile attacker
-     * only while a confirmed defender acts from its own currently claimed team territory.
+     * only while a confirmed intruder is physically inside the defender's own current claim.
      * It does not change Relation, authorize structural damage, or persist diplomacy.
      */
-    public static boolean allowsDefensiveCombat(ServerLevel level, Actor defender, Actor hostile, Vec3 position) {
+    public static boolean allowsDefensiveCombat(ServerLevel level, Actor defender, Actor hostile,
+                                                Vec3 intruderPhysicalPosition) {
         if (level == null || defender == null || hostile == null || defender.owner() == null || hostile.owner() == null ||
                 defender.owner().equals(hostile.owner()) || level.getServer() == null ||
                 !level.getServer().isSameThread()) return false;
-        boolean confirmedIdentity = confirmedSableActor(level, defender) && confirmedSableActor(level, hostile);
-        Territory territory = resolve(level, position, defender.owner());
-        boolean ownEffectiveTeam = territory.status() == Status.CLAIMED &&
-                FtbDiplomacyAdapter.isEffectiveMemberOf(defender.owner(), territory.teamId());
-        boolean incomingHostility = territory.status() == Status.CLAIMED &&
-                FtbDiplomacyAdapter.hasDirectedHostility(hostile.owner(), territory.team());
-        FtbDiplomacyProperties.TerritorialPolicy policy = territory.status() == Status.CLAIMED ?
-                FtbDiplomacyAdapter.territorialPolicy(territory.teamId()) :
+        final boolean confirmedIdentity;
+        try {
+            confirmedIdentity = confirmedSableActor(level, defender) && confirmedSableActor(level, hostile);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+        // Both actor-specific FTB views are resolved at the intruder's physical position. In
+        // particular, the defender's position must never keep this authorization alive after
+        // the intruder leaves the claimed chunk.
+        Territory defenderView = resolve(level, intruderPhysicalPosition, defender.owner());
+        Territory intruderView = resolve(level, intruderPhysicalPosition, hostile.owner());
+        boolean ownEffectiveTeam = defenderView.status() == Status.CLAIMED &&
+                FtbDiplomacyAdapter.isEffectiveMemberOf(defender.owner(), defenderView.teamId());
+        boolean incomingHostility = defenderView.status() == Status.CLAIMED &&
+                FtbDiplomacyAdapter.hasDirectedHostility(hostile.owner(), defenderView.team());
+        Relation intruderRelation = Relation.UNKNOWN;
+        if (intruderView.status() == Status.CLAIMED) {
+            try {
+                intruderRelation = FtbDiplomacyAdapter.resolve(hostile.owner(), intruderView.team());
+            } catch (RuntimeException unavailable) {
+                return false;
+            }
+        }
+        FtbDiplomacyProperties.TerritorialPolicy policy = defenderView.status() == Status.CLAIMED ?
+                FtbDiplomacyAdapter.territorialPolicy(defenderView.teamId()) :
                 FtbDiplomacyProperties.TerritorialPolicy.WARNING;
-        return defensiveCombatDecision(territory, defender.owner(), hostile.owner(), confirmedIdentity,
-                ownEffectiveTeam, incomingHostility, policy);
+        return defensiveCombatDecision(defenderView, intruderView, defender.owner(), hostile.owner(),
+                confirmedIdentity, ownEffectiveTeam, intruderRelation, incomingHostility, policy);
     }
 
     /** Classifies an actor relative to the physical claimed territory it currently occupies. */
@@ -253,14 +271,18 @@ public final class FtbTerritoryAdapter {
     }
 
     /** Pure decision core shared with the contextual runtime method and deterministic tests. */
-    static boolean defensiveCombatDecision(Territory territory, UUID defenderOwner, UUID hostileOwner,
+    static boolean defensiveCombatDecision(Territory defenderView, Territory intruderView,
+                                           UUID defenderOwner, UUID intruderOwner,
                                            boolean confirmedIdentity, boolean ownEffectiveTeam,
-                                           boolean incomingHostility,
+                                           Relation intruderRelation, boolean incomingHostility,
                                            FtbDiplomacyProperties.TerritorialPolicy policy) {
-        return territory != null && territory.status() == Status.CLAIMED && defenderOwner != null &&
-                hostileOwner != null && !defenderOwner.equals(hostileOwner) && confirmedIdentity &&
-                ownEffectiveTeam && territory.teamMember() && !territory.ally() && incomingHostility &&
-                policy == FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE;
+        return defenderView != null && intruderView != null &&
+                defenderView.status() == Status.CLAIMED && intruderView.status() == Status.CLAIMED &&
+                defenderView.teamId() != null && defenderView.teamId().equals(intruderView.teamId()) &&
+                defenderOwner != null && intruderOwner != null && !defenderOwner.equals(intruderOwner) &&
+                confirmedIdentity && ownEffectiveTeam && defenderView.teamMember() &&
+                !intruderView.teamMember() && !intruderView.ally() && intruderRelation == Relation.ENEMY &&
+                incomingHostility && policy == FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE;
     }
 
     /** Pure policy core called by isProtected and covered by deterministic regression tests. */
