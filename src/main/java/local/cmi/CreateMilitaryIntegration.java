@@ -3,6 +3,7 @@ import com.mojang.brigadier.arguments.*;
 import java.util.UUID;
 import java.util.List;
 import local.cmi.core.*;
+import local.cmi.diplomacy.FtbTerritoryExplosionContext;
 import local.cmi.diplomacy.FtbDiplomacyProperties;
 import local.cmi.diplomacy.network.FtbDiplomacyNetwork;
 import local.cmi.diplomacy.FtbDiplomacyService;
@@ -37,21 +38,28 @@ public final class CreateMilitaryIntegration {
         var source=event.getExplosion().getDirectSourceEntity();if(source==null||!CombatServices.projectile(source)||!(source.getPersistentData().getBoolean("cmiManagedShot")||source.getPersistentData().getBoolean("cmiManaged")))return;
         if(!source.getPersistentData().hasUUID("cmiOwner")){event.getAffectedEntities().clear();event.getAffectedBlocks().clear();return;}
         var actor=CombatServices.actor(level,source);
+        boolean accreditedExplosion=FtbTerritoryExplosionContext.isAccredited(level,event.getExplosion(),actor);
         for(var target:java.util.List.copyOf(event.getAffectedEntities())){
             if(ProjectExplosiveCompatibility.isProjectExplosive(target)){event.getAffectedEntities().remove(target);continue;}
             if(target==source||!CombatServices.neutralizable(target))continue;
             var contact=CombatServices.resolve(level,new TargetId(TargetId.Kind.ENTITY,target.getUUID()));
             if(contact.isPresent()&&CombatServices.canEngage(level,actor,contact.get())&&net.minecraft.world.level.Explosion.getSeenPercent(event.getExplosion().center(),target)>0&&CombatServices.neutralize(level,actor,contact.get())) event.getAffectedEntities().remove(target);
         }
-        event.getAffectedEntities().removeIf(target->{if(ProjectExplosiveCompatibility.isProjectExplosive(target))return true;var contact=CombatServices.resolve(level,new TargetId(TargetId.Kind.ENTITY,target.getUUID()));return contact.isEmpty()||CombatServices.relation(level,actor,contact.get())!=Relation.ENEMY;});
-        event.getAffectedBlocks().removeIf(pos->CombatServices.isProtected(level,actor,net.minecraft.world.phys.Vec3.atCenterOf(pos)));
+        event.getAffectedEntities().removeIf(target->{
+            if(ProjectExplosiveCompatibility.isProjectExplosive(target))return true;
+            var contact=CombatServices.resolve(level,new TargetId(TargetId.Kind.ENTITY,target.getUUID()));
+            // canEngage rechecks diplomacy and applies FTB's PvP flag only to player victims.
+            return contact.isEmpty()||!CombatServices.canEngage(level,actor,contact.get());
+        });
+        event.getAffectedBlocks().removeIf(pos->CombatServices.isProtectedFromExplosionTerrain(
+                level,actor,net.minecraft.world.phys.Vec3.atCenterOf(pos),accreditedExplosion));
     }
     private void spawned(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event){
         var actor=ShotContext.current();if(!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)||actor==null||actor.owner()==null||!CombatServices.projectile(event.getEntity()))return;
         var t=event.getEntity().getPersistentData();if(ShotContext.managed())t.putBoolean("cmiManagedShot",true);t.putUUID("cmiOwner",actor.owner());t.putString("cmiIff",actor.iff()==null?"":actor.iff());if(actor.platform()!=null)t.putUUID("cmiPlatform",actor.platform());
         ProjectExplosiveInterception.captureManagedCannonShot(level,event.getEntity(),actor);
     }
-    private void stopped(ServerStoppedEvent event){CombatServices.clear();local.cmi.weapons.CiwsCoordinator.clear();ProjectExplosiveInterception.clear();FtbDiplomacyService.clearRateLimits();}
+    private void stopped(ServerStoppedEvent event){CombatServices.clear();local.cmi.weapons.CiwsCoordinator.clear();ProjectExplosiveInterception.clear();FtbDiplomacyService.clearRateLimits();local.cmi.diplomacy.FtbTerritoryAdapter.clearWarnings();}
     private void loggedOut(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event){if(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)FtbDiplomacyService.clearRateLimit(player.getUUID());}
     private void levelUnloaded(LevelEvent.Unload event){
         if(event.getLevel() instanceof ServerLevel level){local.cmi.weapons.CiwsCoordinator.clearDimension(level.dimension().location().toString());ProjectExplosiveInterception.clearDimension(level.dimension().location());}

@@ -26,6 +26,7 @@
     "safety.FireControllerPersistenceMixin",
     "safety.BallisticSafetyMixin",
     "safety.CannonInterceptionMixin",
+    "safety.FtbChunksWarExplosionMixin",
     "safety.ProjectExplosiveSmallBombStateMixin",
     "safety.ProjectExplosiveBigBombStateMixin",
     "safety.CompactTickMixin",

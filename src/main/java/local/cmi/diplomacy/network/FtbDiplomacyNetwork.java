@@ -10,7 +10,7 @@ public final class FtbDiplomacyNetwork {
     private FtbDiplomacyNetwork() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("2");
+        PayloadRegistrar registrar = event.registrar("3");
         registrar.playToServer(FtbDiplomacyPayloads.SnapshotRequest.TYPE,
                 FtbDiplomacyPayloads.SnapshotRequest.CODEC, (payload, context) ->
                         context.enqueueWork(() -> {

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.UUID;
 import local.cmi.core.Relation;
 import local.cmi.diplomacy.FtbDiplomacyService;
+import local.cmi.diplomacy.FtbDiplomacyProperties;
 import local.cmi.diplomacy.network.FtbDiplomacyPayloads;
 import net.minecraft.network.chat.Component;
 
@@ -61,6 +62,8 @@ public final class DiplomacyScreen extends BaseScreen {
             observedRevision = FtbDiplomacyClient.revision();
             return;
         }
+
+        addTerritorialPolicy(data, layout);
 
         List<FtbDiplomacyPayloads.TeamEntry> teams = data.teams();
         if (selectedTeamId == null || teams.stream().noneMatch(team -> team.teamId().equals(selectedTeamId))) {
@@ -154,6 +157,30 @@ public final class DiplomacyScreen extends BaseScreen {
         addActions(team, canEdit, layout.actionY());
     }
 
+    private void addTerritorialPolicy(FtbDiplomacyPayloads.SnapshotResponse data, Layout layout) {
+        FtbDiplomacyProperties.TerritorialPolicy current = data.territorialPolicy();
+        boolean editable = data.canEdit() && pendingRequestId == 0;
+        String labelKey = editable ? "cmi.diplomacy.policy.cycle" : "cmi.diplomacy.policy.current";
+        Runnable action = editable ? () -> submitTerritorialPolicy(current, current.next()) : null;
+        int y = layout.compact() ? 20 : 47;
+        addButton(Component.translatable(labelKey, Component.translatable(policyKey(current))), 8, y,
+                Math.max(1, width - 16), layout.compact() ? 13 : 18, action, editable);
+    }
+
+    private void submitTerritorialPolicy(FtbDiplomacyProperties.TerritorialPolicy current,
+                                         FtbDiplomacyProperties.TerritorialPolicy requested) {
+        if (pendingRequestId != 0 || current == null || requested == null) return;
+        int requestId = FtbDiplomacyClient.nextRequestId();
+        FtbDiplomacyPayloads.ChangeRequest request = new FtbDiplomacyPayloads.ChangeRequest(sessionId,
+                openedTeamId, openedTeamId, FtbDiplomacyService.Operation.SET_TERRITORIAL_POLICY,
+                false, false, false, false, requestId, current, requested);
+        if (!FtbDiplomacyClient.submit(request)) return;
+        pendingRequestId = requestId;
+        lastRequestId = requestId;
+        pendingTicks = 0;
+        refreshWidgets();
+    }
+
     private void addActions(FtbDiplomacyPayloads.TeamEntry team, boolean canEdit, int y) {
         if (!canEdit) {
             addButton(Component.translatable("cmi.diplomacy.read_only"), 8, y, Math.max(1, width - 16), 18, null, false);
@@ -222,7 +249,7 @@ public final class DiplomacyScreen extends BaseScreen {
         int requestId = FtbDiplomacyClient.nextRequestId();
         FtbDiplomacyPayloads.ChangeRequest request = new FtbDiplomacyPayloads.ChangeRequest(sessionId,
                 openedTeamId, team.teamId(), operation, team.ownAlliance(), team.ownHostility(),
-                team.targetAlliance(), team.targetHostility(), requestId);
+                team.targetAlliance(), team.targetHostility(), requestId, null, null);
         if (!FtbDiplomacyClient.submit(request)) return;
         pendingRequestId = requestId;
         lastRequestId = requestId;
@@ -267,7 +294,7 @@ public final class DiplomacyScreen extends BaseScreen {
         int detailLines = compact ? 3 : 4;
         int detailsHeight = detailLines * detailLineHeight + (detailLines - 1) * detailGap;
         int detailsY = Math.max(0, actionY - 3 - detailsHeight);
-        int listTop = compact ? 22 : 49;
+        int listTop = compact ? 36 : 69;
         int rowHeight = compact ? 14 : 18;
         int rowStep = compact ? 16 : 20;
         int available = Math.max(0, detailsY - 3 - listTop);
@@ -287,6 +314,11 @@ public final class DiplomacyScreen extends BaseScreen {
             case ENEMY -> "cmi.diplomacy.status.hostile";
             case UNKNOWN -> "cmi.diplomacy.status.unknown";
         };
+    }
+
+    static String policyKey(FtbDiplomacyProperties.TerritorialPolicy policy) {
+        if (policy == null) return "cmi.diplomacy.policy.warning";
+        return "cmi.diplomacy.policy." + policy.name().toLowerCase(java.util.Locale.ROOT);
     }
 
     static String requestKey(FtbDiplomacyPayloads.TeamEntry team) {

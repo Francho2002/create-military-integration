@@ -176,21 +176,32 @@ public final class FtbDiplomacyIntegrationRegression {
 
         var snapshotRequest = new FtbDiplomacyPayloads.SnapshotRequest(17L, TEAM_A, 91, true);
         var changeRequest = new FtbDiplomacyPayloads.ChangeRequest(17L, TEAM_A, TEAM_B,
-                FtbDiplomacyService.Operation.REQUEST_ALLIANCE, false, false, false, false, 92);
+                FtbDiplomacyService.Operation.REQUEST_ALLIANCE, false, false, false, false, 92, null, null);
+        var policyRequest = new FtbDiplomacyPayloads.ChangeRequest(17L, TEAM_A, TEAM_A,
+                FtbDiplomacyService.Operation.SET_TERRITORIAL_POLICY, false, false, false, false, 93,
+                FtbDiplomacyProperties.TerritorialPolicy.WARNING,
+                FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE);
         var entry = new FtbDiplomacyPayloads.TeamEntry(TEAM_B, "Bravo", Relation.FRIEND,
                 true, false, false, false, false);
         var snapshotResponse = new FtbDiplomacyPayloads.SnapshotResponse(17L, 91, TEAM_A,
-                FtbDiplomacyService.ResultCode.OK, true, "Alpha", java.util.List.of(entry));
+                FtbDiplomacyService.ResultCode.OK, true, "Alpha",
+                FtbDiplomacyProperties.TerritorialPolicy.WARNING, java.util.List.of(entry));
         var changeResult = new FtbDiplomacyPayloads.ChangeResult(17L, 92,
                 FtbDiplomacyService.ResultCode.OK, TEAM_A);
         check(snapshotRequest.equals(roundTrip(FtbDiplomacyPayloads.SnapshotRequest.CODEC, snapshotRequest)) &&
                         changeRequest.equals(roundTrip(FtbDiplomacyPayloads.ChangeRequest.CODEC, changeRequest)) &&
+                        policyRequest.equals(roundTrip(FtbDiplomacyPayloads.ChangeRequest.CODEC, policyRequest)) &&
                         snapshotResponse.equals(roundTrip(FtbDiplomacyPayloads.SnapshotResponse.CODEC, snapshotResponse)) &&
                         changeResult.equals(roundTrip(FtbDiplomacyPayloads.ChangeResult.CODEC, changeResult)),
                 "all four payload codecs encode and decode session, request, team, operation, and snapshot data");
+        check(roundTrip(FtbDiplomacyPayloads.SnapshotResponse.CODEC, snapshotResponse).territorialPolicy() ==
+                        FtbDiplomacyProperties.TerritorialPolicy.WARNING &&
+                        roundTrip(FtbDiplomacyPayloads.ChangeRequest.CODEC, policyRequest).requestedTerritorialPolicy() ==
+                                FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE,
+                "snapshot and authenticated change payloads preserve the team territorial policy");
         var invalidIdRequest = new FtbDiplomacyPayloads.ChangeRequest(17L, TEAM_A, TEAM_B,
                 FtbDiplomacyService.Operation.SET_NEUTRAL, false, false, false, false,
-                FtbDiplomacyPayloads.MAX_REQUEST_ID + 1);
+                FtbDiplomacyPayloads.MAX_REQUEST_ID + 1, null, null);
         var decodedInvalidId = roundTrip(FtbDiplomacyPayloads.ChangeRequest.CODEC, invalidIdRequest);
         check(decodedInvalidId.requestId() == FtbDiplomacyPayloads.MAX_REQUEST_ID + 1 &&
                         FtbDiplomacyService.validateRequest(decodedInvalidId.sessionId(), decodedInvalidId.requestId()) ==
@@ -234,9 +245,9 @@ public final class FtbDiplomacyIntegrationRegression {
         String commonNetwork = Files.readString(Path.of("src/main/java/local/cmi/diplomacy/network/FtbDiplomacyNetwork.java"));
         String clientHandler = Files.readString(Path.of("src/main/java/local/cmi/client/diplomacy/FtbDiplomacyClient.java"));
         String commonDispatch = Files.readString(Path.of("src/main/java/local/cmi/diplomacy/network/FtbDiplomacyClientDispatch.java"));
-        check(commonNetwork.contains("event.registrar(\"2\")") && count(commonNetwork, "playToServer(") == 2 &&
+        check(commonNetwork.contains("event.registrar(\"3\")") && count(commonNetwork, "playToServer(") == 2 &&
                         count(commonNetwork, "playToClient(") == 2 && !clientHandler.contains("RegisterPayloadHandlersEvent"),
-                "the common registrar owns exactly two C2S and two S2C payload registrations under protocol 2; client adds none");
+                "the common registrar owns exactly two C2S and two S2C payload registrations under protocol 3; client adds none");
         check(!commonNetwork.contains("local.cmi.client") && !commonNetwork.contains("net.minecraft.client") &&
                         !commonDispatch.contains("local.cmi.client") && !commonDispatch.contains("net.minecraft.client"),
                 "common payload registration and dispatch have no direct graphical/client class dependency");

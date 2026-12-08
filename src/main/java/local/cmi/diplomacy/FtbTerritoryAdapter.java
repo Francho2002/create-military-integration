@@ -1,0 +1,309 @@
+package local.cmi.diplomacy;
+
+import dev.ftb.mods.ftbchunks.api.ClaimedChunk;
+import dev.ftb.mods.ftbchunks.api.ClaimedChunkManager;
+import dev.ftb.mods.ftbchunks.api.ChunkTeamData;
+import dev.ftb.mods.ftbchunks.api.FTBChunksAPI;
+import dev.ftb.mods.ftblibrary.math.ChunkDimPos;
+import dev.ftb.mods.ftbteams.api.Team;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import local.cmi.core.Actor;
+import local.cmi.core.Relation;
+import local.cmi.core.SableOwnershipAdapter;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/** Read-only FTB Chunks authority. Missing or indeterminate data is always restrictive. */
+public final class FtbTerritoryAdapter {
+    private static final double MAX_HORIZONTAL_COORDINATE = 30_000_000.0;
+    private static final long WARNING_INTERVAL_MILLIS = 60_000L;
+    private static final int MAX_WARNING_KEYS = 1_024;
+    private static final Map<WarningKey, Long> LAST_WARNINGS = new ConcurrentHashMap<>();
+
+    private FtbTerritoryAdapter() {}
+
+    public enum Status {
+        UNCLAIMED, CLAIMED, CLAIMED_IDENTITY_UNKNOWN, MANAGER_UNAVAILABLE,
+        CHUNK_UNLOADED, INVALID_POSITION, INVALID_RECORD
+    }
+
+    /** Action-specific FTB permissions are deliberately not interchangeable. */
+    public enum Action { GENERAL, PVP, EXPLOSION_TERRAIN }
+
+    private record WarningKey(String dimension, UUID territoryTeam, UUID intruderTeam) {}
+
+    public record Territory(Status status, UUID teamId, Team team, boolean teamMember, boolean ally,
+                            boolean allowPvp, boolean canExplosionsDamageTerrain) {
+        public Territory {
+            Objects.requireNonNull(status);
+            if (status != Status.CLAIMED) {
+                teamId = null;
+                team = null;
+                teamMember = false;
+                ally = false;
+                allowPvp = false;
+                canExplosionsDamageTerrain = false;
+            }
+        }
+
+        static Territory state(Status status) {
+            return new Territory(status, null, null, false, false, false, false);
+        }
+    }
+
+    /** Resolve only the already-loaded physical world chunk at this position. */
+    public static Territory resolve(ServerLevel level, Vec3 position, UUID actorOwner) {
+        if (level == null) return Territory.state(Status.INVALID_POSITION);
+        BlockPos block = validatedBlockPos(position, level.getMinBuildHeight(), level.getMaxBuildHeight());
+        if (block == null || !level.getWorldBorder().isWithinBounds(block))
+            return Territory.state(Status.INVALID_POSITION);
+        if (!level.hasChunkAt(block)) return Territory.state(Status.CHUNK_UNLOADED);
+        try {
+            FTBChunksAPI.API api = FTBChunksAPI.api();
+            return lookup(api, level.dimension(), new ChunkPos(block), true, actorOwner);
+        } catch (RuntimeException unavailable) {
+            return Territory.state(Status.MANAGER_UNAVAILABLE);
+        }
+    }
+
+    /** Bounded, dimension-specific lookup seam; used by production and deterministic API-proxy tests. */
+    static Territory lookup(FTBChunksAPI.API api, ResourceKey<Level> dimension, ChunkPos chunkPos,
+                            boolean alreadyLoaded, UUID actorOwner) {
+        if (dimension == null || chunkPos == null) return Territory.state(Status.INVALID_POSITION);
+        if (!alreadyLoaded) return Territory.state(Status.CHUNK_UNLOADED);
+        final ClaimedChunkManager manager;
+        try {
+            if (api == null || !api.isManagerLoaded()) return Territory.state(Status.MANAGER_UNAVAILABLE);
+            manager = api.getManager();
+        } catch (RuntimeException unavailable) {
+            return Territory.state(Status.MANAGER_UNAVAILABLE);
+        }
+        if (manager == null) return Territory.state(Status.MANAGER_UNAVAILABLE);
+
+        ChunkDimPos expected = new ChunkDimPos(dimension, chunkPos);
+        final ClaimedChunk claimed;
+        try {
+            claimed = manager.getChunk(expected);
+        } catch (RuntimeException unavailable) {
+            return Territory.state(Status.INVALID_RECORD);
+        }
+        if (claimed == null) return Territory.state(Status.UNCLAIMED);
+
+        try {
+            ChunkDimPos actual = claimed.getPos();
+            if (actual == null || !dimension.equals(actual.dimension()) ||
+                    actual.x() != chunkPos.x || actual.z() != chunkPos.z)
+                return Territory.state(Status.INVALID_RECORD);
+            ChunkTeamData data = claimed.getTeamData();
+            Team team = data == null ? null : data.getTeam();
+            if (team == null || team.getId() == null || !team.isValid())
+                return Territory.state(Status.CLAIMED_IDENTITY_UNKNOWN);
+            boolean member = actorOwner != null && data.isTeamMember(actorOwner);
+            boolean ally = actorOwner != null && data.isAlly(actorOwner);
+            return new Territory(Status.CLAIMED, team.getId(), team, member, ally,
+                    data.allowPVP(), data.canExplosionsDamageTerrain());
+        } catch (RuntimeException unavailable) {
+            return Territory.state(Status.CLAIMED_IDENTITY_UNKNOWN);
+        }
+    }
+
+    /** Fails closed for any territory status or action whose authority cannot be established. */
+    public static boolean isProtected(ServerLevel level, Actor actor, Vec3 position, Action action) {
+        return isProtected(level, actor, position, action, false);
+    }
+
+    /** Explosion exception is gated by the caller's authenticated, current explosion context. */
+    public static boolean isProtectedExplosion(ServerLevel level, Actor actor, Vec3 position,
+                                               boolean accreditedExplosion) {
+        return isProtected(level, actor, position, Action.EXPLOSION_TERRAIN, accreditedExplosion);
+    }
+
+    private static boolean isProtected(ServerLevel level, Actor actor, Vec3 position, Action action,
+                                       boolean accreditedExplosion) {
+        if (actor == null || action == null) return true;
+        Territory territory = resolve(level, position, actor.owner());
+        if (action == Action.EXPLOSION_TERRAIN) {
+            boolean reciprocalWar = accreditedExplosion && allowsWarException(territory, actor.owner()) &&
+                    FtbDiplomacyAdapter.isReciprocalWar(actor.owner(), territory.team());
+            return protectsExplosion(territory, reciprocalWar);
+        }
+        Relation relation = Relation.UNKNOWN;
+        if (territory.status() == Status.CLAIMED && actor.owner() != null) {
+            try { relation = FtbDiplomacyAdapter.resolve(actor.owner(), territory.team()); }
+            catch (RuntimeException unavailable) { relation = Relation.UNKNOWN; }
+        }
+        return protects(territory, relation, action, false);
+    }
+
+    /**
+     * Context-only defensive authority. It permits combat against a currently hostile attacker
+     * only while a confirmed defender acts from its own currently claimed team territory.
+     * It does not change Relation, authorize structural damage, or persist diplomacy.
+     */
+    public static boolean allowsDefensiveCombat(ServerLevel level, Actor defender, Actor hostile, Vec3 position) {
+        if (level == null || defender == null || hostile == null || defender.owner() == null || hostile.owner() == null ||
+                defender.owner().equals(hostile.owner()) || level.getServer() == null ||
+                !level.getServer().isSameThread()) return false;
+        boolean confirmedIdentity = confirmedSableActor(level, defender) && confirmedSableActor(level, hostile);
+        Territory territory = resolve(level, position, defender.owner());
+        boolean ownEffectiveTeam = territory.status() == Status.CLAIMED &&
+                FtbDiplomacyAdapter.isEffectiveMemberOf(defender.owner(), territory.teamId());
+        boolean incomingHostility = territory.status() == Status.CLAIMED &&
+                FtbDiplomacyAdapter.hasDirectedHostility(hostile.owner(), territory.team());
+        FtbDiplomacyProperties.TerritorialPolicy policy = territory.status() == Status.CLAIMED ?
+                FtbDiplomacyAdapter.territorialPolicy(territory.teamId()) :
+                FtbDiplomacyProperties.TerritorialPolicy.WARNING;
+        return defensiveCombatDecision(territory, defender.owner(), hostile.owner(), confirmedIdentity,
+                ownEffectiveTeam, incomingHostility, policy);
+    }
+
+    /** Classifies an actor relative to the physical claimed territory it currently occupies. */
+    public static OperationalState classifyOperational(ServerLevel level, Actor actor, Vec3 physicalPosition) {
+        if (level == null || actor == null || actor.owner() == null || level.getServer() == null ||
+                !level.getServer().isSameThread() || !confirmedSableActor(level, actor)) return OperationalState.UNKNOWN;
+        Territory territory = resolve(level, physicalPosition, actor.owner());
+        if (territory.status() == Status.UNCLAIMED) return OperationalState.NEUTRAL;
+        if (territory.status() != Status.CLAIMED) return OperationalState.UNKNOWN;
+
+        Relation relation;
+        try { relation = FtbDiplomacyAdapter.resolve(actor.owner(), territory.team()); }
+        catch (RuntimeException unavailable) { return OperationalState.UNKNOWN; }
+        boolean reciprocalWar = FtbDiplomacyAdapter.isReciprocalWar(actor.owner(), territory.team());
+        boolean directedHostility = FtbDiplomacyAdapter.hasDirectedHostility(actor.owner(), territory.team());
+        FtbDiplomacyProperties.TerritorialPolicy policy =
+                FtbDiplomacyAdapter.territorialPolicy(territory.teamId());
+        OperationalState state = classifyOperational(territory, relation, reciprocalWar, directedHostility, policy);
+        if (state == OperationalState.HOSTILE_INTRUDER && policy == FtbDiplomacyProperties.TerritorialPolicy.WARNING)
+            notifyIncursion(level, territory, actor.owner());
+        return state;
+    }
+
+    /** Pure operational-state policy shared with production and deterministic regression tests. */
+    static OperationalState classifyOperational(Territory territory, Relation relation, boolean reciprocalWar,
+                                                 boolean directedHostility,
+                                                 FtbDiplomacyProperties.TerritorialPolicy policy) {
+        if (territory == null || relation == null) return OperationalState.UNKNOWN;
+        if (territory.status() == Status.UNCLAIMED) return OperationalState.NEUTRAL;
+        if (territory.status() != Status.CLAIMED) return OperationalState.UNKNOWN;
+        if (territory.teamMember() || territory.ally() || relation == Relation.FRIEND)
+            return OperationalState.FRIENDLY;
+        if (reciprocalWar) return OperationalState.ENEMY;
+        FtbDiplomacyProperties.TerritorialPolicy effectivePolicy = policy == null ?
+                FtbDiplomacyProperties.TerritorialPolicy.WARNING : policy;
+        if (directedHostility && effectivePolicy != FtbDiplomacyProperties.TerritorialPolicy.OPEN)
+            return OperationalState.HOSTILE_INTRUDER;
+        return relation == Relation.UNKNOWN ? OperationalState.UNKNOWN : OperationalState.NEUTRAL;
+    }
+
+    private static void notifyIncursion(ServerLevel level, Territory territory, UUID intruderOwner) {
+        if (level == null || territory == null || territory.team() == null || intruderOwner == null) return;
+        UUID intruderTeam = null;
+        try {
+            var api = dev.ftb.mods.ftbteams.api.FTBTeamsAPI.api();
+            if (api != null && api.isManagerLoaded() && api.getManager() != null) {
+                var effective = api.getManager().getTeamForPlayerID(intruderOwner);
+                if (effective != null && effective.isPresent()) intruderTeam = effective.get().getId();
+            }
+        } catch (RuntimeException ignored) {
+            return;
+        }
+        if (intruderTeam == null || territory.teamId() == null) return;
+        WarningKey key = new WarningKey(level.dimension().location().toString(), territory.teamId(), intruderTeam);
+        long now = System.currentTimeMillis();
+        final boolean[] send = {false};
+        LAST_WARNINGS.compute(key, (ignored, previous) -> {
+            if (warningDue(previous, now)) {
+                send[0] = true;
+                return now;
+            }
+            return previous;
+        });
+        if (LAST_WARNINGS.size() > MAX_WARNING_KEYS) {
+            long oldestAllowed = now - WARNING_INTERVAL_MILLIS * 2;
+            LAST_WARNINGS.entrySet().removeIf(entry -> entry.getValue() < oldestAllowed);
+        }
+        if (!send[0]) return;
+        Component message = Component.translatable("cmi.territory.warning", territory.team().getName());
+        try {
+            for (var member : territory.team().getOnlineMembers()) member.sendSystemMessage(message);
+        } catch (RuntimeException unavailable) {
+            // The operational classification remains valid even if FTB's notification view is unavailable.
+        }
+    }
+
+    static boolean warningDue(Long previous, long now) {
+        return previous == null || (now >= previous && now - previous >= WARNING_INTERVAL_MILLIS);
+    }
+
+    public static void clearWarnings() { LAST_WARNINGS.clear(); }
+
+    private static boolean confirmedSableActor(ServerLevel level, Actor actor) {
+        if (actor == null || actor.owner() == null) return false;
+        if (actor.platform() == null) return true;
+        SableOwnershipAdapter.Resolution ownership = SableOwnershipAdapter.resolve(level, actor.platform());
+        return ownership != null && ownership.confirmed() && actor.owner().equals(ownership.playerId());
+    }
+
+    /** Pure decision core shared with the contextual runtime method and deterministic tests. */
+    static boolean defensiveCombatDecision(Territory territory, UUID defenderOwner, UUID hostileOwner,
+                                           boolean confirmedIdentity, boolean ownEffectiveTeam,
+                                           boolean incomingHostility,
+                                           FtbDiplomacyProperties.TerritorialPolicy policy) {
+        return territory != null && territory.status() == Status.CLAIMED && defenderOwner != null &&
+                hostileOwner != null && !defenderOwner.equals(hostileOwner) && confirmedIdentity &&
+                ownEffectiveTeam && territory.teamMember() && !territory.ally() && incomingHostility &&
+                policy == FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE;
+    }
+
+    /** Pure policy core called by isProtected and covered by deterministic regression tests. */
+    static boolean protects(Territory territory, Relation relation, Action action) {
+        return protects(territory, relation, action, false);
+    }
+
+    /** Pure policy core: hostility is directed for combat, but terrain damage requires bilateral war. */
+    static boolean protects(Territory territory, Relation relation, Action action, boolean reciprocalWar) {
+        if (territory == null || action == null) return true;
+        if (territory.status() == Status.UNCLAIMED) return false;
+        if (territory.status() != Status.CLAIMED) return true;
+        if (territory.teamMember() || territory.ally()) return true;
+        return switch (action) {
+            case GENERAL -> relation != Relation.ENEMY;
+            case PVP -> relation != Relation.ENEMY || !territory.allowPvp();
+            case EXPLOSION_TERRAIN -> relation != Relation.ENEMY || !reciprocalWar;
+        };
+    }
+
+    static boolean protectsExplosion(Territory territory, boolean reciprocalWar) {
+        if (territory == null) return true;
+        if (territory.status() == Status.UNCLAIMED) return false;
+        if (territory.status() != Status.CLAIMED) return true;
+        return territory.teamMember() || territory.ally() || !reciprocalWar;
+    }
+
+    /** Claimed territory may use the exception only for a current, distinct, reciprocal war. */
+    static boolean allowsWarException(Territory territory, UUID attackerOwner) {
+        return territory != null && territory.status() == Status.CLAIMED && attackerOwner != null &&
+                territory.teamId() != null &&
+                !territory.teamMember() && !territory.ally();
+    }
+
+    public static BlockPos validatedBlockPos(Vec3 position, int minBuildHeight, int maxBuildHeight) {
+        if (position == null || !Double.isFinite(position.x) || !Double.isFinite(position.y) ||
+                !Double.isFinite(position.z) || Math.abs(position.x) >= MAX_HORIZONTAL_COORDINATE ||
+                Math.abs(position.z) >= MAX_HORIZONTAL_COORDINATE || position.y < minBuildHeight ||
+                position.y >= maxBuildHeight) return null;
+        BlockPos block = BlockPos.containing(position);
+        if (block.getY() < minBuildHeight || block.getY() >= maxBuildHeight ||
+                Math.abs((long) block.getX()) >= MAX_HORIZONTAL_COORDINATE ||
+                Math.abs((long) block.getZ()) >= MAX_HORIZONTAL_COORDINATE) return null;
+        return block;
+    }
+}

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import local.cmi.core.Relation;
+import local.cmi.diplomacy.FtbDiplomacyProperties;
 import local.cmi.diplomacy.FtbDiplomacyService;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -41,7 +42,10 @@ public final class FtbDiplomacyPayloads {
                                 FtbDiplomacyService.Operation operation,
                                 boolean expectedOwnAlliance, boolean expectedOwnHostility,
                                 boolean expectedTargetAlliance, boolean expectedTargetHostility,
-                                int requestId) implements CustomPacketPayload {
+                                int requestId,
+                                FtbDiplomacyProperties.TerritorialPolicy expectedTerritorialPolicy,
+                                FtbDiplomacyProperties.TerritorialPolicy requestedTerritorialPolicy)
+            implements CustomPacketPayload {
         public static final Type<ChangeRequest> TYPE = typedType("change_request");
         public static final StreamCodec<RegistryFriendlyByteBuf, ChangeRequest> CODEC = StreamCodec.of(
                 (buf, value) -> value.write(buf), ChangeRequest::read);
@@ -60,6 +64,8 @@ public final class FtbDiplomacyPayloads {
             buf.writeBoolean(expectedTargetAlliance);
             buf.writeBoolean(expectedTargetHostility);
             buf.writeVarInt(requestId);
+            buf.writeVarInt(policyWireId(expectedTerritorialPolicy));
+            buf.writeVarInt(policyWireId(requestedTerritorialPolicy));
         }
         private static ChangeRequest read(RegistryFriendlyByteBuf buf) {
             long session = buf.readLong();
@@ -71,8 +77,10 @@ public final class FtbDiplomacyPayloads {
             boolean targetAlliance = buf.readBoolean();
             boolean targetHostility = buf.readBoolean();
             int requestId = buf.readVarInt();
+            FtbDiplomacyProperties.TerritorialPolicy expectedPolicy = policyFromWire(buf.readVarInt());
+            FtbDiplomacyProperties.TerritorialPolicy requestedPolicy = policyFromWire(buf.readVarInt());
             return new ChangeRequest(session, opened, target, operation, ownAlliance, ownHostility,
-                    targetAlliance, targetHostility, requestId);
+                    targetAlliance, targetHostility, requestId, expectedPolicy, requestedPolicy);
         }
     }
 
@@ -90,13 +98,16 @@ public final class FtbDiplomacyPayloads {
 
     public record SnapshotResponse(long sessionId, int requestId, UUID openedTeamId,
                                    FtbDiplomacyService.ResultCode result, boolean canEdit,
-                                   String ownTeamName, List<TeamEntry> teams) implements CustomPacketPayload {
+                                   String ownTeamName,
+                                   FtbDiplomacyProperties.TerritorialPolicy territorialPolicy,
+                                   List<TeamEntry> teams) implements CustomPacketPayload {
         public static final Type<SnapshotResponse> TYPE = typedType("snapshot_response");
         public static final StreamCodec<RegistryFriendlyByteBuf, SnapshotResponse> CODEC = StreamCodec.of(
                 (buf, value) -> value.write(buf), SnapshotResponse::read);
         public SnapshotResponse {
             Objects.requireNonNull(result);
             ownTeamName = ownTeamName == null ? "" : ownTeamName;
+            territorialPolicy = territorialPolicy == null ? FtbDiplomacyProperties.TerritorialPolicy.WARNING : territorialPolicy;
             if (ownTeamName.length() > MAX_NAME_CHARS) throw new IllegalArgumentException("Own team display name too long");
             teams = teams == null ? List.of() : List.copyOf(teams);
             if (teams.size() > MAX_TEAMS) throw new IllegalArgumentException("Too many visible diplomacy teams");
@@ -110,6 +121,7 @@ public final class FtbDiplomacyPayloads {
             buf.writeVarInt(result.ordinal());
             buf.writeBoolean(canEdit);
             buf.writeUtf(ownTeamName, MAX_NAME_CHARS);
+            buf.writeVarInt(territorialPolicy.ordinal());
             buf.writeVarInt(teams.size());
             for (TeamEntry entry : teams) {
                 buf.writeUUID(entry.teamId());
@@ -129,6 +141,8 @@ public final class FtbDiplomacyPayloads {
             FtbDiplomacyService.ResultCode result = enumAt(FtbDiplomacyService.ResultCode.values(), buf.readVarInt());
             boolean canEdit = buf.readBoolean();
             String ownName = buf.readUtf(MAX_NAME_CHARS);
+            FtbDiplomacyProperties.TerritorialPolicy policy = enumAt(
+                    FtbDiplomacyProperties.TerritorialPolicy.values(), buf.readVarInt());
             int count = buf.readVarInt();
             if (count < 0 || count > MAX_TEAMS) throw new IllegalArgumentException("Invalid diplomacy team count: " + count);
             List<TeamEntry> teams = new ArrayList<>(count);
@@ -139,7 +153,7 @@ public final class FtbDiplomacyPayloads {
                 teams.add(new TeamEntry(teamId, name, relation, buf.readBoolean(), buf.readBoolean(),
                         buf.readBoolean(), buf.readBoolean(), buf.readBoolean()));
             }
-            return new SnapshotResponse(session, requestId, openedTeam, result, canEdit, ownName, teams);
+            return new SnapshotResponse(session, requestId, openedTeam, result, canEdit, ownName, policy, teams);
         }
     }
 
@@ -174,5 +188,13 @@ public final class FtbDiplomacyPayloads {
     private static <T> T enumAt(T[] values, int index) {
         if (index < 0 || index >= values.length) throw new IllegalArgumentException("Invalid diplomacy enum id: " + index);
         return values[index];
+    }
+
+    private static int policyWireId(FtbDiplomacyProperties.TerritorialPolicy policy) {
+        return policy == null ? -1 : policy.ordinal();
+    }
+
+    private static FtbDiplomacyProperties.TerritorialPolicy policyFromWire(int id) {
+        return id < 0 ? null : enumAt(FtbDiplomacyProperties.TerritorialPolicy.values(), id);
     }
 }

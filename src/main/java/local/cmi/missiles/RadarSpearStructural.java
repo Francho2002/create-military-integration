@@ -78,7 +78,7 @@ public final class RadarSpearStructural {
             return false;
         }
         if (!level.hasChunkAt(first.plotPos()) || !SableFirstHit.territoryClear(level, actor, first.worldHit())
-                || CombatServices.isProtected(level, actor, Vec3.atCenterOf(first.plotPos()))
+                || CombatServices.isProtected(level, actor, first.worldHit())
                 || CombatServices.resolve(level, target).filter(c -> CombatServices.canEngage(level, actor, c)).isEmpty()
                 || first.state().hasBlockEntity() || level.getBlockEntity(first.plotPos()) != null || !level.getBlockState(first.plotPos()).equals(first.state())) {
             RadarSpearDiagnostics.event(missile, "impact_rejected", "profile=direct_sable stage=protection_or_current_block_state");
@@ -121,7 +121,7 @@ public final class RadarSpearStructural {
                 || !sameHit(first, again) || !SableFirstHit.corridorClear(level, actor, from, again, missile) || !level.hasChunkAt(first.plotPos())
                 || first.state().hasBlockEntity() || level.getBlockEntity(first.plotPos()) != null || !level.getBlockState(first.plotPos()).equals(first.state())
                 || !SableFirstHit.territoryClear(level, actor, first.worldHit())
-                || CombatServices.isProtected(level, actor, Vec3.atCenterOf(first.plotPos()))
+                || CombatServices.isProtected(level, actor, first.worldHit())
                 || CombatServices.resolve(level, target).filter(c -> CombatServices.canEngage(level, actor, c)).isEmpty()
                 || !missile.isAlive() || !owner.isAlive() || owner.level() != level
                 || level.getPlayerByUUID(actor.owner()) != owner || !frozen.equals(data)) {

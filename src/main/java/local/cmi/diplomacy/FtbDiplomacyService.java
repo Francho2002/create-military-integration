@@ -27,7 +27,8 @@ public final class FtbDiplomacyService {
     private FtbDiplomacyService() {}
 
     public enum Operation {
-        REQUEST_ALLIANCE(0), ACCEPT_ALLIANCE(1), CANCEL_ALLIANCE(2), DECLARE_HOSTILITY(3), SET_NEUTRAL(4);
+        REQUEST_ALLIANCE(0), ACCEPT_ALLIANCE(1), CANCEL_ALLIANCE(2), DECLARE_HOSTILITY(3), SET_NEUTRAL(4),
+        SET_TERRITORIAL_POLICY(5);
 
         private final int wireId;
         Operation(int wireId) { this.wireId = wireId; }
@@ -41,7 +42,7 @@ public final class FtbDiplomacyService {
     public enum ResultCode {
         OK, MANAGER_UNAVAILABLE, TEAM_CHANGED, PERMISSION_DENIED, INVALID_TARGET, INVALID_OPERATION,
         STALE_STATE, INVALID_STORED_DATA, RATE_LIMITED, NO_CHANGE, TOO_MANY_TEAMS, CONTRADICTORY_STATE,
-        INVALID_SESSION, INVALID_REQUEST_ID, TIMEOUT
+        INVALID_SESSION, INVALID_REQUEST_ID, TIMEOUT, INVALID_POLICY
     }
 
     public record ExpectedState(boolean ownAlliance, boolean ownHostility,
@@ -107,6 +108,24 @@ public final class FtbDiplomacyService {
         boolean openedTeamMatches = own.getId().equals(request.openedTeamId());
         TeamRank rank = own.getRankForPlayer(player.getUUID());
         boolean officer = rank != null && rank.isOfficerOrBetter();
+        if (request.operation() == Operation.SET_TERRITORIAL_POLICY) {
+            ResultCode authorization = authorizeTerritorialPolicy(true, openedTeamMatches, officer,
+                    own.getId().equals(request.targetTeamId()), request.expectedTerritorialPolicy(),
+                    request.requestedTerritorialPolicy());
+            if (authorization != ResultCode.OK)
+                return outcome(request, authorization, null);
+            FtbDiplomacyProperties.TerritorialPolicy current = FtbDiplomacyProperties.territorialPolicy(own);
+            ResultCode change = planTerritorialPolicy(current, request.expectedTerritorialPolicy(),
+                    request.requestedTerritorialPolicy());
+            if (change != ResultCode.OK)
+                return outcome(request, change,
+                        buildSnapshot(player, request.sessionId(), request.requestId(), own.getId()));
+            String storedPolicy = request.requestedTerritorialPolicy().name();
+            own.setProperty(FtbDiplomacyProperties.TERRITORIAL_POLICY, storedPolicy);
+            own.syncOnePropertyToTeam(FtbDiplomacyProperties.TERRITORIAL_POLICY, storedPolicy);
+            return outcome(request, ResultCode.OK,
+                    buildSnapshot(player, request.sessionId(), request.requestId(), own.getId()));
+        }
         Team target = currentTeam(manager, request.targetTeamId(), existing);
         boolean targetValid = target != null && isDiplomacyTeam(target, manager, existing);
         ResultCode authorization = authorizeChange(true, openedTeamMatches, officer,
@@ -172,10 +191,33 @@ public final class FtbDiplomacyService {
         return ResultCode.OK;
     }
 
+    /** Policy changes can target only the authenticated player's current team, never another team. */
+    static ResultCode authorizeTerritorialPolicy(boolean managerLoaded, boolean openedTeamMatches,
+                                                  boolean officerOrOwner, boolean targetIsCurrentTeam,
+                                                  FtbDiplomacyProperties.TerritorialPolicy expected,
+                                                  FtbDiplomacyProperties.TerritorialPolicy requested) {
+        if (!managerLoaded) return ResultCode.MANAGER_UNAVAILABLE;
+        if (!openedTeamMatches) return ResultCode.TEAM_CHANGED;
+        if (!officerOrOwner) return ResultCode.PERMISSION_DENIED;
+        if (!targetIsCurrentTeam) return ResultCode.INVALID_TARGET;
+        if (expected == null || requested == null) return ResultCode.INVALID_POLICY;
+        return ResultCode.OK;
+    }
+
+    static ResultCode planTerritorialPolicy(FtbDiplomacyProperties.TerritorialPolicy current,
+                                             FtbDiplomacyProperties.TerritorialPolicy expected,
+                                             FtbDiplomacyProperties.TerritorialPolicy requested) {
+        if (current == null || expected == null || requested == null) return ResultCode.INVALID_POLICY;
+        if (current != expected) return ResultCode.STALE_STATE;
+        return current == requested ? ResultCode.NO_CHANGE : ResultCode.OK;
+    }
+
     /** Pure change planner used by production before any FTB property is persisted. */
     static ChangePlan planChange(Declarations own, UUID targetId, Operation operation,
                                  ExpectedState actual, ExpectedState expected) {
         if (own == null || targetId == null || operation == null)
+            return new ChangePlan(ResultCode.INVALID_OPERATION, own);
+        if (operation == Operation.SET_TERRITORIAL_POLICY)
             return new ChangePlan(ResultCode.INVALID_OPERATION, own);
         if (actual == null || expected == null || !actual.equals(expected))
             return new ChangePlan(ResultCode.STALE_STATE, own);
@@ -213,6 +255,9 @@ public final class FtbDiplomacyService {
                 if (!ownAlly && !ownHostile) return new ChangePlan(ResultCode.NO_CHANGE, own);
                 allies.remove(targetId);
                 hostiles.remove(targetId);
+            }
+            case SET_TERRITORIAL_POLICY -> {
+                return new ChangePlan(ResultCode.INVALID_OPERATION, own);
             }
         }
         return new ChangePlan(ResultCode.OK, new Declarations(allies, hostiles));
@@ -267,7 +312,7 @@ public final class FtbDiplomacyService {
                     relation, ownAlliance, ownHostility, targetAlliance, targetHostility, contradictory));
         }
         return new FtbDiplomacyPayloads.SnapshotResponse(sessionId, requestId, openedTeamId, ResultCode.OK, canEdit,
-                plainName(own.getName().getString()), entries);
+                plainName(own.getName().getString()), FtbDiplomacyProperties.territorialPolicy(own), entries);
     }
 
     private static TeamState readTeamState(Team team, Set<UUID> existing) {
@@ -355,7 +400,8 @@ public final class FtbDiplomacyService {
 
     private static FtbDiplomacyPayloads.SnapshotResponse snapshotFailure(long sessionId, int requestId,
                                                                          UUID openedTeam, ResultCode result) {
-        return new FtbDiplomacyPayloads.SnapshotResponse(sessionId, requestId, openedTeam, result, false, "", List.of());
+        return new FtbDiplomacyPayloads.SnapshotResponse(sessionId, requestId, openedTeam, result, false, "",
+                FtbDiplomacyProperties.TerritorialPolicy.WARNING, List.of());
     }
 
     private static int requestId(FtbDiplomacyPayloads.ChangeRequest request) {

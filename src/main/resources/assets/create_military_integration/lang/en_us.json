@@ -1,6 +1,11 @@
 {
   "cmi.diplomacy.button": "Diplomacy",
   "cmi.diplomacy.title": "Diplomacy",
+  "cmi.diplomacy.policy.current": "Territorial policy: %s",
+  "cmi.diplomacy.policy.cycle": "Territorial policy: %s · click to cycle",
+  "cmi.diplomacy.policy.open": "Open",
+  "cmi.diplomacy.policy.warning": "Warning",
+  "cmi.diplomacy.policy.defensive": "Defensive",
   "cmi.diplomacy.loading": "Loading diplomacy from the server…",
   "cmi.diplomacy.team": "Your faction: %s",
   "cmi.diplomacy.compact_header": "Diplomacy — %s",
@@ -53,5 +58,7 @@
   "cmi.diplomacy.result.contradictory_state": "This faction has also declared hostility; no alliance was accepted.",
   "cmi.diplomacy.result.invalid_session": "This diplomacy screen session is no longer valid. Reopen it.",
   "cmi.diplomacy.result.invalid_request_id": "The diplomacy request was invalid and was not applied.",
-  "cmi.diplomacy.result.timeout": "The server did not answer in time. The view is refreshing; check the state before retrying."
+  "cmi.diplomacy.result.invalid_policy": "The territorial policy request was invalid and was not applied.",
+  "cmi.diplomacy.result.timeout": "The server did not answer in time. The view is refreshing; check the state before retrying.",
+  "cmi.territory.warning": "A hostile incursion was detected in %s."
 }

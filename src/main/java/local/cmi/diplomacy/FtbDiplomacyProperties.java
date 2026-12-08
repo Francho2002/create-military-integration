@@ -5,6 +5,7 @@ import dev.ftb.mods.ftbteams.api.TeamManager;
 import dev.ftb.mods.ftbteams.api.event.TeamCollectPropertiesEvent;
 import dev.ftb.mods.ftbteams.api.event.TeamEvent;
 import dev.ftb.mods.ftbteams.api.property.StringSetProperty;
+import dev.ftb.mods.ftbteams.api.property.StringProperty;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -16,17 +17,45 @@ import net.minecraft.resources.ResourceLocation;
 public final class FtbDiplomacyProperties {
     public static final StringSetProperty ALLIED_TEAMS = property("allied_teams");
     public static final StringSetProperty HOSTILE_TEAMS = property("hostile_teams");
+    public static final StringProperty TERRITORIAL_POLICY = territorialPolicyProperty();
     private static final AtomicBoolean REGISTERED = new AtomicBoolean();
 
     private FtbDiplomacyProperties() {}
 
     public enum ReferenceKind { CURRENT, DELETED, MALFORMED, SELF }
 
+    /** Persisted, team-wide territorial stance. Unknown stored values fall back to WARNING. */
+    public enum TerritorialPolicy {
+        OPEN, WARNING, DEFENSIVE;
+
+        public static TerritorialPolicy fromStored(String value) {
+            if (value == null) return WARNING;
+            try { return valueOf(value); }
+            catch (IllegalArgumentException invalid) { return WARNING; }
+        }
+
+        public TerritorialPolicy next() {
+            return switch (this) {
+                case OPEN -> WARNING;
+                case WARNING -> DEFENSIVE;
+                case DEFENSIVE -> OPEN;
+            };
+        }
+    }
+
     public record TeamReference(String rawValue, UUID teamId, ReferenceKind kind) {}
 
     private static StringSetProperty property(String path) {
         StringSetProperty property = new StringSetProperty(
                 ResourceLocation.fromNamespaceAndPath("create_military_integration", path), Set::of);
+        property.notPlayerEditable();
+        return property;
+    }
+
+    private static StringProperty territorialPolicyProperty() {
+        StringProperty property = new StringProperty(
+                ResourceLocation.fromNamespaceAndPath("create_military_integration", "territorial_policy"),
+                TerritorialPolicy.WARNING.name());
         property.notPlayerEditable();
         return property;
     }
@@ -46,6 +75,13 @@ public final class FtbDiplomacyProperties {
     private static void collect(TeamCollectPropertiesEvent event) {
         event.add(ALLIED_TEAMS);
         event.add(HOSTILE_TEAMS);
+        event.add(TERRITORIAL_POLICY);
+    }
+
+    public static TerritorialPolicy territorialPolicy(Team team) {
+        if (team == null) return TerritorialPolicy.WARNING;
+        try { return TerritorialPolicy.fromStored(team.getProperty(TERRITORIAL_POLICY)); }
+        catch (RuntimeException invalid) { return TerritorialPolicy.WARNING; }
     }
 
     /** Returns only canonical, existing team UUIDs and records same-team ally/hostile conflicts. */

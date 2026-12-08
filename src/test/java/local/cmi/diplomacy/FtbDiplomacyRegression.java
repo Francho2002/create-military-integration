@@ -157,25 +157,37 @@ public final class FtbDiplomacyRegression {
                 "allied property has the approved ID");
         check("create_military_integration:hostile_teams".equals(FtbDiplomacyProperties.HOSTILE_TEAMS.getId().toString()),
                 "hostile property has the approved ID");
+        check("create_military_integration:territorial_policy".equals(FtbDiplomacyProperties.TERRITORIAL_POLICY.getId().toString()),
+                "territorial policy uses its approved FTB property ID");
         check(FtbDiplomacyProperties.ALLIED_TEAMS.getDefaultValue().isEmpty() &&
                         FtbDiplomacyProperties.HOSTILE_TEAMS.getDefaultValue().isEmpty(),
                 "both FTB StringSetProperties default to empty sets");
         check(!FtbDiplomacyProperties.ALLIED_TEAMS.isPlayerEditable() &&
-                        !FtbDiplomacyProperties.HOSTILE_TEAMS.isPlayerEditable(),
-                "generic FTB property forms cannot edit diplomacy declarations");
+                        !FtbDiplomacyProperties.HOSTILE_TEAMS.isPlayerEditable() &&
+                        !FtbDiplomacyProperties.TERRITORIAL_POLICY.isPlayerEditable(),
+                "generic FTB property forms cannot edit diplomacy declarations or territorial policy");
+        check(FtbDiplomacyProperties.TERRITORIAL_POLICY.getDefaultValue().equals("WARNING") &&
+                        FtbDiplomacyProperties.territorialPolicy(null) == FtbDiplomacyProperties.TerritorialPolicy.WARNING &&
+                        FtbDiplomacyProperties.TerritorialPolicy.fromStored("unrecognized") ==
+                                FtbDiplomacyProperties.TerritorialPolicy.WARNING,
+                "new teams and invalid stored policy values fail safely to WARNING");
 
         FtbDiplomacyProperties.register();
         FtbDiplomacyProperties.register();
         List<TeamProperty<?>> collected = new ArrayList<>();
         TeamEvent.COLLECT_PROPERTIES.invoker().accept(new TeamCollectPropertiesEvent(collected::add));
-        check(collected.size() == 2 && collected.contains(FtbDiplomacyProperties.ALLIED_TEAMS) &&
-                        collected.contains(FtbDiplomacyProperties.HOSTILE_TEAMS),
-                "COLLECT_PROPERTIES registers each property exactly once despite duplicate initialization calls");
+        check(collected.size() == 3 && collected.contains(FtbDiplomacyProperties.ALLIED_TEAMS) &&
+                        collected.contains(FtbDiplomacyProperties.HOSTILE_TEAMS) &&
+                        collected.contains(FtbDiplomacyProperties.TERRITORIAL_POLICY),
+                "COLLECT_PROPERTIES registers all three properties exactly once despite duplicate initialization calls");
 
         Set<String> value = Set.of(targetTeam.toString());
         Tag encoded = FtbDiplomacyProperties.ALLIED_TEAMS.toNBT(value);
         check(FtbDiplomacyProperties.ALLIED_TEAMS.fromNBT(encoded).orElse(Set.of()).equals(value),
                 "FTB StringSetProperty NBT serializer round-trips canonical UUID values");
+        Tag policyEncoded = FtbDiplomacyProperties.TERRITORIAL_POLICY.toNBT("DEFENSIVE");
+        check(FtbDiplomacyProperties.TERRITORIAL_POLICY.fromNBT(policyEncoded).orElse("WARNING").equals("DEFENSIVE"),
+                "FTB StringProperty NBT serializer preserves a territorial policy value");
     }
 
     private static Relation resolve(UUID observerOwner, UUID targetOwner, FtbDiplomacyAdapter.TeamSnapshot observer,

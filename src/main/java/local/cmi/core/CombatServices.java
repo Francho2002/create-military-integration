@@ -14,6 +14,7 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.*;
 import local.cmi.diplomacy.FtbDiplomacyAdapter;
+import local.cmi.diplomacy.FtbTerritoryAdapter;
 /** Server-thread shared contact snapshots; references are resolved afresh for every engagement. */
 public final class CombatServices {
     private CombatServices(){}
@@ -89,12 +90,53 @@ public final class CombatServices {
         if(nativeIffFriend)return Relation.FRIEND;
         return diplomaticRelation==null?Relation.UNKNOWN:diplomaticRelation;
     }
-    public static boolean canEngage(ServerLevel l,Actor a,MilitaryContact c){var current=resolve(l,c.id());return current.isPresent()&&engagementDecision(relation(l,a,current.get()),()->isProtected(l,a,current.get().position()));}
+    public static boolean canEngage(ServerLevel l,Actor a,MilitaryContact c){
+        var current=resolve(l,c.id());
+        return current.isPresent()&&engagementDecision(relation(l,a,current.get()),()->isProtectedForContact(l,a,current.get()));
+    }
     /** Production decision gate; the protection lookup remains lazy and runs only for an enemy contact. */
     static boolean engagementDecision(Relation relation,BooleanSupplier protectedTarget){return relation==Relation.ENEMY&&!protectedTarget.getAsBoolean();}
-    public static boolean isProtected(ServerLevel l,Actor a,Vec3 p){server(l);if(!l.hasChunkAt(BlockPos.containing(p)))return true;
-        if(net.neoforged.fml.ModList.get().isLoaded("minecolonies")&&com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(l,BlockPos.containing(p)))return true;
-        var side=Iff.claim(l,Iff.Allegiance.of(l,a.owner(),"",List.of(),a.iff()==null?"":a.iff()),new net.minecraft.world.level.ChunkPos(BlockPos.containing(p)));return side==Iff.Side.FRIEND;}
+    private static boolean isProtectedForContact(ServerLevel level,Actor actor,MilitaryContact contact){
+        if(contact.id().kind()==TargetId.Kind.ENTITY){
+            Entity target=level.getEntity(contact.id().uuid());
+            if(target!=null)return isProtectedForEntityDamage(level,actor,target);
+        }
+        return isProtected(level,actor,contact.position());
+    }
+    public static boolean isProtected(ServerLevel level,Actor actor,Vec3 position){
+        return isProtectedForAction(level,actor,position,FtbTerritoryAdapter.Action.GENERAL,false);
+    }
+    public static boolean isProtectedFromExplosionTerrain(ServerLevel level,Actor actor,Vec3 position,boolean accreditedExplosion){
+        return isProtectedForAction(level,actor,position,FtbTerritoryAdapter.Action.EXPLOSION_TERRAIN,accreditedExplosion);
+    }
+    public static boolean isProtectedForEntityDamage(ServerLevel level,Actor actor,Entity target){
+        if(target==null)return true;
+        FtbTerritoryAdapter.Action action=target instanceof net.minecraft.world.entity.player.Player
+                ?FtbTerritoryAdapter.Action.PVP:FtbTerritoryAdapter.Action.GENERAL;
+        return isProtectedForAction(level,actor,target.position(),action,false);
+    }
+    private static boolean isProtectedForAction(ServerLevel level,Actor actor,Vec3 position,FtbTerritoryAdapter.Action action,boolean accreditedExplosion){
+        if(level==null||actor==null||action==null)return true;
+        server(level);
+        BlockPos block=FtbTerritoryAdapter.validatedBlockPos(position,level.getMinBuildHeight(),level.getMaxBuildHeight());
+        if(block==null||!level.getWorldBorder().isWithinBounds(block)||!level.hasChunkAt(block))return true;
+        boolean colonyProtected=net.neoforged.fml.ModList.get().isLoaded("minecolonies")&&
+                com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level,block);
+        if(independentProtectionBlocks(colonyProtected,false))return true;
+        // Preserve the established IFF territorial friend signal. Its ENEMY result is never an authorization.
+        if(actor.owner()!=null){
+            var allegiance=Iff.Allegiance.of(level,actor.owner(),"",List.of(),actor.iff()==null?"":actor.iff());
+            if(independentProtectionBlocks(false,
+                    Iff.claim(level,allegiance,new net.minecraft.world.level.ChunkPos(block))==Iff.Side.FRIEND))return true;
+        }
+        return action==FtbTerritoryAdapter.Action.EXPLOSION_TERRAIN
+                ?FtbTerritoryAdapter.isProtectedExplosion(level,actor,position,accreditedExplosion)
+                :FtbTerritoryAdapter.isProtected(level,actor,position,action);
+    }
+    /** Independent CMI safeguards remain authoritative regardless of FTB territorial policy. */
+    public static boolean independentProtectionBlocks(boolean mineColoniesProtected,boolean iffFriend){
+        return mineColoniesProtected||iffFriend;
+    }
     public static boolean reserve(ServerLevel l,TargetId threat,UUID interceptor,int ttl){server(l);return RESERVED.computeIfAbsent(l,k->new ReservationBook<>()).reserve(threat,interceptor,l.getGameTime(),ttl);}
     public static void release(ServerLevel l,TargetId threat,UUID interceptor){server(l);var m=RESERVED.get(l);if(m!=null)m.release(threat,interceptor);}
     public static boolean neutralize(ServerLevel l,Actor actor,MilitaryContact contact){server(l);if(!contact.projectile()||!canEngage(l,actor,contact)||contact.id().kind()!=TargetId.Kind.ENTITY)return false;var e=l.getEntity(contact.id().uuid());if(e==null||!neutralizable(e))return false;e.discard();return true;}
