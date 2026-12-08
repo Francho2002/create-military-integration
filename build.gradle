@@ -112,6 +112,11 @@ tasks.register('sableOwnershipAdapterRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'local.cmi.core.SableOwnershipAdapterRegression'
 }
+tasks.register('ftbDiplomacyRegression', JavaExec) {
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.cmi.diplomacy.FtbDiplomacyRegression'
+}
 tasks.register('radarSpearLockRegression', JavaExec) {
     dependsOn 'testClasses'
     classpath = sourceSets.test.runtimeClasspath
@@ -156,6 +161,6 @@ tasks.register('projectExplosivePermitRegression', JavaExec) {
 }
 // Regression entry points run as JavaExec above; this project has no JUnit engine.
 tasks.named('test', Test) { failOnNoDiscoveredTests = false }
-tasks.named('check') { dependsOn 'guidanceModeRegression', 'managedGuidanceNbtRegression', 'geometryIntersectionRegression', 'radarSpearModeRegression', 'radarSpearImpactRegression', 'radarSpearStructuralRegression', 'radarSpearBlastGeometryRegression', 'shotContextRegression', 'shipOwnershipRegression', 'sableOwnershipAdapterRegression', 'radarSpearLockRegression', 'ciwsPolicyRegression', 'mountedBlockReferenceRegression', 'ciwsMotionRegression', 'ciwsCoordinationRegression', 'projectExplosiveCompatibilityRegression', 'projectExplosiveInterceptionRegression', 'projectExplosivePermitRegression' }
+tasks.named('check') { dependsOn 'guidanceModeRegression', 'managedGuidanceNbtRegression', 'geometryIntersectionRegression', 'radarSpearModeRegression', 'radarSpearImpactRegression', 'radarSpearStructuralRegression', 'radarSpearBlastGeometryRegression', 'shotContextRegression', 'shipOwnershipRegression', 'sableOwnershipAdapterRegression', 'ftbDiplomacyRegression', 'radarSpearLockRegression', 'ciwsPolicyRegression', 'mountedBlockReferenceRegression', 'ciwsMotionRegression', 'ciwsCoordinationRegression', 'projectExplosiveCompatibilityRegression', 'projectExplosiveInterceptionRegression', 'projectExplosivePermitRegression' }
 tasks.register('forbidGameExecution') { doLast { throw new GradleException('Game execution disabled in this development project.') } }
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn 'forbidGameExecution' }
