@@ -107,9 +107,9 @@ Java: `21.0.11`. Dependencies are the unchanged pinned set.
 |---|---|---|
 | `verifyDependencies --offline` | PASS | Gradle `:verifyDependencies` verified all listed hashes against the exact external dependency files. |
 | `clean build --offline` | PASS | Exact final source compiled, produced the jar and ran all 25 baseline regression tasks plus `nativeConfigurationRegression`. No Minecraft instance was launched. |
-| `check --offline` | PASS | Same 26 regression suites individually executed; 25 prior suites retained. The new suite passed 26 deterministic assertions. |
+| `check --offline` | PASS | Same 26 regression suites individually executed: 25 prior suites plus `nativeConfigurationRegression`. This is the suite count, not an assertion count. |
 | `git diff --check` | PASS | No whitespace errors in the publishable diff. |
-| New native configuration unit regression | PASS | `NativeConfigurationRegression`: 30 assertions for current owner, unauthorized/unknown identity, owner change, removed/replaced component, dimension, reach, stale data, Sable Cleanup authority, allowed values, one-time placer capture conditions, NBT preservation and unchanged command set. This exercises the production gate/value helpers, not Minecraft behavior. |
+| New native configuration unit regression | PASS | At the 04.A baseline commit, `NativeConfigurationRegression` passed 30 deterministic assertions for current owner, unauthorized/unknown identity, owner change, removed/replaced component, dimension, reach, stale data, Sable Cleanup authority, allowed values, one-time placer capture conditions, NBT preservation and unchanged command set. This exercises the production gate/value helpers, not Minecraft behavior. |
 | Native interface/behavior runtime tests | NOT TESTED | No Minecraft started; compact mount behavior persistence, IR seeker control, Warium menu use, DataLink operation and BE save/reload are pending. |
 | CMI runtime installation or world test | NOT TESTED | Explicitly out of scope. |
 
@@ -133,3 +133,7 @@ The 25 retained baseline suites are: `guidanceModeRegression`, `managedGuidanceN
 - Commit and remote branch equality are recorded in the cycle handoff after publication to `develop/cmi-0.2.0`.
 
 No runtime GO is implied. This cycle's result is a static/build-and-regression PASS for the configuration foundation, with native graphical controls and all in-game behavior explicitly pending their assigned cycles and runtime validation.
+
+### 04.A.1 count clarification
+
+The earlier table wording accidentally labeled the number `26` as assertions in one place. `26` was the total number of regression suites; the new 04.A suite itself passed `30` assertions at the 04.A baseline. Cycle 04.A.1 extends that suite and records its new assertion count separately.

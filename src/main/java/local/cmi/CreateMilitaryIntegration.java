@@ -81,8 +81,17 @@ public final class CreateMilitaryIntegration {
     }
     private void componentPlaced(BlockEvent.EntityPlaceEvent event){
         if(!(event.getLevel() instanceof ServerLevel level)||!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer placer))return;
+        if(event.isCanceled())return;
         var pos=event.getPos();
-        NativeConfigurationService.capturePlacedLandComponent(level,placer,pos,level.getBlockEntity(pos));
+        var expectedBlock=event.getPlacedBlock().getBlock();
+        var expectedInstance=level.getBlockEntity(pos);
+        if(expectedInstance==null)return;
+        // Wait until all placement listeners have had a chance to cancel or replace the block.
+        var server=level.getServer();
+        server.tell(new net.minecraft.server.TickTask(server.getTickCount()+1,()->{
+            boolean committed=!event.isCanceled();
+            NativeConfigurationService.capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed);
+        }));
     }
     private static List<? extends SubLevelAccess> loadedShips(ServerLevel level){
         var container=SubLevelContainer.getContainer(level);
@@ -97,10 +106,12 @@ public final class CreateMilitaryIntegration {
                 if(!SableOwnershipAdapter.mayClaimBlock(CombatServices.sableSubLevelAt(l,p)!=null))throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(Component.literal("Sable sublevel ownership is managed by Sable Cleanup; /cmi claim only applies to world blocks")).create();
                 var be=l.getBlockEntity(p);
                 if(be==null)throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(Component.literal("No block entity at position")).create();
-                var current=CombatServices.actor(l,p);var saved=CmiData.get(l).claim(p);var data=be.getPersistentData();
-                if(saved!=null&&(saved.owner()==null||!saved.owner().equals(player.getUUID()))||data.contains("cmiOwner")&&(!data.hasUUID("cmiOwner")||!data.getUUID("cmiOwner").equals(player.getUUID()))||current.owner()!=null&&!current.owner().equals(player.getUUID()))
+                var current=CombatServices.actor(l,p);var data=be.getPersistentData();
+                if(LandComponentOwnership.hasNativeOwnerSource(be)||
+                        data.contains("cmiOwner")&&(!data.hasUUID("cmiOwner")||!data.getUUID("cmiOwner").equals(player.getUUID()))||
+                        current.owner()!=null&&!current.owner().equals(player.getUUID()))
                     throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(Component.literal("This component already has another or indeterminate owner; CMI will not reassign it.")).create();
-                var a=new Actor(player.getUUID(),current.iff(),current.platform());CmiData.get(l).claim(p,a);data.putUUID("cmiOwner",player.getUUID());be.setChanged();source.sendSuccess(()->Component.literal("CMI ownership recorded for this unowned world component"),false);return 1;
+                data.putUUID("cmiOwner",player.getUUID());be.setChanged();source.sendSuccess(()->Component.literal("CMI ownership recorded for this unowned world component"),false);return 1;
             })))
             .then(Commands.literal("ships").executes(ctx->{
                 var source=ctx.getSource();var level=source.getLevel();var ships=loadedShips(level);

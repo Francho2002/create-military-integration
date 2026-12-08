@@ -26,6 +26,7 @@ public final class CombatServices {
     private static void server(ServerLevel l){if(!l.getServer().isSameThread())throw new IllegalStateException("CMI world access off server thread");}
     public static Actor actor(ServerLevel level,BlockPos pos){
         server(level);
+        if(pos==null||!level.hasChunkAt(pos))return new Actor(null,"",null);
         UUID subLevelId=platform(level,pos);
         if(subLevelId!=null){
             var ownership=SableOwnershipAdapter.resolve(level,subLevelId);
@@ -34,11 +35,7 @@ public final class CombatServices {
                 return SableOwnershipAdapter.actorWithNativeIff(subLevelId,ownership,computer.owner(),computer.iffCode());
             return SableOwnershipAdapter.actor(subLevelId,ownership);
         }
-        var claimed=CmiData.get(level).claim(pos);if(claimed!=null)return activeLandClaim(claimed);
-        var be=level.getBlockEntity(pos);
-        if(be!=null&&be.getPersistentData().hasUUID("cmiOwner")){var t=be.getPersistentData();return new Actor(t.getUUID("cmiOwner"),t.getString("cmiIff"),null);}
-        if(be instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer)return new Actor(computer.owner(),computer.iffCode(),null);
-        return new Actor(null,"",null);
+        return LandComponentOwnership.resolve(level.getBlockEntity(pos)).actor();
     }
     public static UUID sableSubLevelAt(ServerLevel level,BlockPos p){server(level);return platform(level,p);}
     private static UUID platform(ServerLevel level,BlockPos p){var s=Ships.containing(level,p);return s==null?null:s.getUniqueId();}
@@ -116,10 +113,6 @@ public final class CombatServices {
     public static void clearLaunchAttribution(net.minecraft.nbt.CompoundTag tag){
         if(tag==null)return;
         tag.remove("cmiOwner");tag.remove("cmiIff");tag.remove("cmiPlatform");tag.remove("cmiLaunchAttributionVersion");
-    }
-    static Actor activeLandClaim(Actor stored){
-        if(stored==null)return null;
-        return stored.platform()==null?stored:new Actor(null,"",stored.platform());
     }
     public static boolean projectile(Entity e){
         if(e instanceof rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile||e instanceof riftyboi.cbcmodernwarfare.munitions.contraptions.MunitionsPhysicsContraptionEntity)return true;

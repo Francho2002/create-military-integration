@@ -7,7 +7,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 
 /** Deterministic tests for the server authorization/persistence policy used by NativeConfigurationService. */
 public final class NativeConfigurationRegression {
@@ -50,17 +52,32 @@ public final class NativeConfigurationRegression {
                 true, true, true, true, true, true, true, true)),
                 "a freshly placed eligible land component captures its authenticated placer");
         check(!NativeConfigurationService.shouldCapturePlacement(new NativeConfigurationService.PlacementFacts(
-                true, true, true, false, true, true, true, true)), "Sable plot placement never creates a CMI aircraft owner");
+                true, true, true, true, false, true, true, true)), "Sable plot placement never creates a CMI aircraft owner");
         check(!NativeConfigurationService.shouldCapturePlacement(new NativeConfigurationService.PlacementFacts(
-                true, true, true, true, true, false, true, true)), "existing legacy claim is preserved without reassignment");
-        check(!NativeConfigurationService.shouldCapturePlacement(new NativeConfigurationService.PlacementFacts(
-                true, true, true, true, true, true, false, true)), "an existing owner tag is never overwritten during placement capture");
+                true, true, true, true, true, true, false, true)), "a component that already carries a CMI owner is not reassigned");
         check(!NativeConfigurationService.shouldCapturePlacement(new NativeConfigurationService.PlacementFacts(
                 true, true, true, true, true, true, true, false)), "a component with a native or previously resolved owner is not reassigned");
         check(!NativeConfigurationService.shouldCapturePlacement(new NativeConfigurationService.PlacementFacts(
                 true, false, true, true, true, true, true, true)), "unauthenticated or fake placement actors are rejected");
         check(!NativeConfigurationService.shouldCapturePlacement(new NativeConfigurationService.PlacementFacts(
-                true, true, false, true, true, true, true, true)), "replaced or unloaded placement component is rejected");
+                true, true, false, true, true, true, true, true)), "a canceled placement never writes ownership");
+        check(!NativeConfigurationService.shouldCapturePlacement(new NativeConfigurationService.PlacementFacts(
+                true, true, true, false, true, true, true, true)), "replaced or unloaded placement component is rejected");
+        CompoundTag canceledPlacement = new CompoundTag();
+        check(!NativeConfigurationService.capturePlacementOwner(canceledPlacement, OWNER,
+                        new NativeConfigurationService.PlacementFacts(true, true, false, true, true, true, true, true)) &&
+                        !canceledPlacement.contains("cmiOwner"),
+                "a canceled placement leaves no component or coordinate ownership write");
+        CompoundTag placedComponent = new CompoundTag();
+        check(NativeConfigurationService.capturePlacementOwner(placedComponent, OWNER,
+                        new NativeConfigurationService.PlacementFacts(true, true, true, true, true, true, true, true)) &&
+                        OWNER.equals(placedComponent.getUUID("cmiOwner")),
+                "an authenticated committed placement binds the owner directly to the current component");
+        CompoundTag replacementComponent = new CompoundTag();
+        check(NativeConfigurationService.capturePlacementOwner(replacementComponent, OTHER,
+                        new NativeConfigurationService.PlacementFacts(true, true, true, true, true, true, true, true)) &&
+                        OTHER.equals(replacementComponent.getUUID("cmiOwner")),
+                "a verified replacement component can capture its new placer regardless of an old coordinate entry");
 
         CompoundTag settings = new CompoundTag();
         settings.putString("unrelatedNativeSetting", "preserve");
@@ -88,19 +105,63 @@ public final class NativeConfigurationRegression {
         staleMountedOwner.putUUID("cmiOwner", OTHER);
         check(sableReference.space() == MountedBlockReference.Space.SABLE &&
                         NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.SABLE,
-                                staleMountedOwner, new Actor(OTHER, "", null), false, OTHER, OWNER),
+                                null, OWNER),
                 "Sable mounted component identity follows the current Cleanup owner and ignores stale CMI owner metadata");
         CompoundTag validLandOwner = new CompoundTag();
         validLandOwner.putUUID("cmiOwner", OWNER);
-        check(NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.WORLD, validLandOwner,
-                        new Actor(OWNER, "", null), false, null, OWNER),
-                "a matching legacy CMI claim and BE owner remains compatible");
-        check(!NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.WORLD, new CompoundTag(),
-                        new Actor(OWNER, "", null), false, null, OWNER),
-                "a stale position-only claim without matching component NBT cannot authorize a replacement");
-        check(!NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.WORLD, new CompoundTag(),
-                        null, true, OTHER, OWNER),
-                "a native-owner conflict is rejected");
+        LandComponentOwnership.Resolution currentComponent = LandComponentOwnership.resolveWorld(true, false, null, "", validLandOwner);
+        check(currentComponent.confirmed() && OWNER.equals(currentComponent.actor().owner()) &&
+                        NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.WORLD, true,
+                                false, null, "", validLandOwner, OWNER),
+                "combat and configuration resolve the same owner from the live component NBT");
+        check(!LandComponentOwnership.resolveWorld(false, false, null, "", validLandOwner).confirmed(),
+                "a removed component has no owner even when its old BE tag or coordinate record remains");
+        check(!NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.WORLD, false,
+                        false, null, "", validLandOwner, OWNER),
+                "a historical coordinate claim cannot authorize a missing or replaced component");
+        LandComponentOwnership.Resolution nativeOwner = LandComponentOwnership.resolveWorld(true, true, OTHER,
+                "native-iff", new CompoundTag());
+        check(nativeOwner.confirmed() && OTHER.equals(nativeOwner.actor().owner()) && "native-iff".equals(nativeOwner.actor().iff()),
+                "a current native component owner takes precedence over an obsolete coordinate claim");
+        CompoundTag contradictoryNativeTag = new CompoundTag();
+        contradictoryNativeTag.putUUID("cmiOwner", OWNER);
+        check(LandComponentOwnership.resolveWorld(true, true, OTHER, "native-iff", contradictoryNativeTag).conflict() &&
+                        !NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.WORLD, true,
+                                true, OTHER, "native-iff", contradictoryNativeTag, OWNER),
+                "contradictory native and current component records fail closed");
+        CompoundTag fallbackTag = new CompoundTag();
+        fallbackTag.putUUID("cmiOwner", OTHER);
+        check(!LandComponentOwnership.resolveWorld(true, true, null, "", fallbackTag).confirmed(),
+                "CMI metadata cannot replace a native owner source that currently reports no owner");
+        check(!LandComponentOwnership.resolveWorld(true, false, null, "", new CompoundTag()).confirmed(),
+                "a position-only legacy claim cannot supply a missing component owner");
+        CompoundTag malformedOwner = new CompoundTag();
+        malformedOwner.putString("cmiOwner", "not-a-uuid");
+        check(LandComponentOwnership.resolveWorld(true, false, null, "", malformedOwner).conflict(),
+                "malformed current component ownership is rejected instead of inferred from coordinates");
+        check(NativeConfigurationService.currentAuthorizationMatches(true, OWNER, OWNER, OWNER, OWNER, true) &&
+                        !NativeConfigurationService.currentAuthorizationMatches(true, OWNER, OWNER, OWNER, OTHER, true) &&
+                        !NativeConfigurationService.currentAuthorizationMatches(true, OWNER, OWNER, OWNER, OWNER, false) &&
+                        !NativeConfigurationService.currentAuthorizationMatches(false, OWNER, OWNER, OWNER, OWNER, true),
+                "write authorization is revoked on owner change, component replacement, or failed fresh authorization");
+        CompoundTag radarLoaded = new CompoundTag();
+        radarLoaded.putString("unrelated", "preserve");
+        check(NativeConfigurationService.writeRadarSpearProfileValue(radarLoaded, "explosive_sable", OWNER),
+                "Radar Spear identity and profile are stored on the loaded component");
+        CompoundTag radarEmpty = radarLoaded.copy();
+        LandComponentOwnership.Resolution emptyHardpoint = LandComponentOwnership.resolveWorld(true, false, null, "", radarEmpty);
+        check(emptyHardpoint.confirmed() && OWNER.equals(emptyHardpoint.actor().owner()) &&
+                        "explosive_sable".equals(radarEmpty.getString("cmiRadarProfile")) &&
+                        "preserve".equals(radarEmpty.getString("unrelated")),
+                "a verified loaded/empty metadata transfer preserves component ownership, profile, and unrelated fields");
+        check(!LandComponentOwnership.resolveWorld(true, false, null, "", new CompoundTag()).confirmed(),
+                "a failed or unverified metadata transfer leaves the hardpoint identity unknown");
+        check(!LandComponentOwnership.resolveWorld(false, false, null, "", radarLoaded).confirmed(),
+                "an unloaded component is temporarily unknown without deleting persisted identity data");
+        check(LandComponentOwnership.resolveWorld(true, false, null, "", radarLoaded).confirmed(),
+                "the same persisted component identity resolves again after reload");
+        check(!LandComponentOwnership.resolveWorld(true, false, null, "", new CompoundTag()).confirmed(),
+                "a moved component without provable identity stays blocked instead of inheriting by position");
         String source = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
         String mounted = Files.readString(Path.of("src/main/java/local/cmi/MountedSystemCommands.java"));
         Set<String> commands = new HashSet<>();
@@ -113,6 +174,50 @@ public final class NativeConfigurationRegression {
                         "ciws", "radarspearprofile", "radarspearradar", "radarspearauto", "managed", "mounted",
                         "inspect", "world", "sable")),
                 "command registrations remain exactly the audited baseline set");
+        BlockPos historicalPosition = new BlockPos(7, 71, 11);
+        CompoundTag legacyRoot = new CompoundTag();
+        CompoundTag legacyClaim = new CompoundTag();
+        legacyClaim.putLong("pos", historicalPosition.asLong());
+        legacyClaim.putUUID("owner", OWNER);
+        legacyClaim.putString("iff", "old-coordinate-iff");
+        ListTag legacyClaims = new ListTag();
+        legacyClaims.add(legacyClaim);
+        legacyRoot.put("claims", legacyClaims);
+        CmiData preservedLegacyData = CmiData.load(legacyRoot, null);
+        check(OWNER.equals(preservedLegacyData.legacyClaim(historicalPosition).owner()) &&
+                        "old-coordinate-iff".equals(preservedLegacyData.legacyClaim(historicalPosition).iff()),
+                "pre-existing coordinate records remain readable as historical data");
+        CompoundTag resavedLegacy = preservedLegacyData.save(new CompoundTag(), null);
+        check(resavedLegacy.getList("claims", 10).size() == 1 &&
+                        "old-coordinate-iff".equals(((CompoundTag)resavedLegacy.getList("claims", 10).get(0)).getString("iff")),
+                "legacy coordinate records remain serialized without a destructive migration");
+        LandComponentOwnership.Resolution nativeAgainstLegacy = LandComponentOwnership.resolveWorld(true, true, OTHER,
+                "native-iff", new CompoundTag());
+        check(nativeAgainstLegacy.confirmed() && OTHER.equals(nativeAgainstLegacy.actor().owner()) &&
+                        OWNER.equals(preservedLegacyData.legacyClaim(historicalPosition).owner()) &&
+                        NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.WORLD, true,
+                                true, OTHER, "native-iff", new CompoundTag(), OTHER),
+                "native ownership remains active against a different preserved legacy coordinate owner");
+        CompoundTag newComponentTag = new CompoundTag();
+        check(NativeConfigurationService.capturePlacementOwner(newComponentTag, OTHER,
+                        new NativeConfigurationService.PlacementFacts(true, true, true, true, true, true, true, true)),
+                "an authenticated new placement can capture ownership despite an older preserved entry at that coordinate");
+        LandComponentOwnership.Resolution replaced = LandComponentOwnership.resolveWorld(true, false, null, "", newComponentTag);
+        check(replaced.confirmed() && OTHER.equals(replaced.actor().owner()) &&
+                        OWNER.equals(preservedLegacyData.legacyClaim(historicalPosition).owner()),
+                "a newly authenticated component owner is active while the prior coordinate record is preserved but inert");
+        String combat = Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
+        String nativeService = Files.readString(Path.of("src/main/java/local/cmi/core/NativeConfigurationService.java"));
+        String integration = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
+        check(!combat.contains("legacyClaim(") && combat.contains("LandComponentOwnership.resolve(level.getBlockEntity(pos))") &&
+                        !nativeService.contains("legacyClaim("),
+                "combat and configuration production paths share current-component identity and ignore coordinate records");
+        check(integration.contains("new net.minecraft.server.TickTask(server.getTickCount()+1") && integration.contains("!event.isCanceled()") &&
+                        integration.contains("capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed)"),
+                "placement ownership is captured after event completion and cancellation is rechecked");
+        check(!integration.contains("CmiData.get(l).claim(p)") &&
+                        integration.contains("LandComponentOwnership.hasNativeOwnerSource(be)"),
+                "the transitional explicit claim cannot trust stale coordinates or override native owner sources");
 
         System.out.println("Native configuration regression passed: " + assertions + " deterministic assertions");
     }

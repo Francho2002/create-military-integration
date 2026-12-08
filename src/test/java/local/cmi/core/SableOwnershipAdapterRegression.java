@@ -36,6 +36,15 @@ public final class SableOwnershipAdapterRegression {
                 "missing or unknown source is unknown");
 
         CompoundTag historical = historicalShipTag(ship, ownerA);
+        BlockPos reusedPosition = new BlockPos(3, 70, 8);
+        CompoundTag coordinateClaim = new CompoundTag();
+        coordinateClaim.putLong("pos", reusedPosition.asLong());
+        coordinateClaim.putUUID("owner", ownerB);
+        coordinateClaim.putUUID("platform", ship);
+        coordinateClaim.putString("iff", "historical-coordinate-iff");
+        ListTag claims = new ListTag();
+        claims.add(coordinateClaim);
+        historical.put("claims", claims);
         CmiData oldData = CmiData.load(historical, null);
         var current = SableOwnershipAdapter.classify(Optional.of(new SubLevelOwner(ownerB, "Current Owner", SubLevelOwner.Source.REPORTED)));
         Actor active = SableOwnershipAdapter.actor(ship, current);
@@ -60,18 +69,21 @@ public final class SableOwnershipAdapterRegression {
         CompoundTag preserved = (CompoundTag) saved.getList("ships", 10).get(0);
         check(ownerA.equals(preserved.getUUID("owner")), "legacy ship owner bytes remain intact");
         check("preserve-this-unknown-field".equals(preserved.getString("legacyExtra")), "unknown legacy fields remain byte-level NBT content");
-        oldData.claim(new BlockPos(3, 70, 8), new Actor(ownerB, "", ship));
         CompoundTag afterClaim = oldData.save(new CompoundTag(), null);
         check(ownerA.equals(((CompoundTag) afterClaim.getList("ships", 10).get(0)).getUUID("owner")),
-                "claim does not rewrite preserved historical ship records");
-        BlockPos reusedPosition = new BlockPos(3, 70, 8);
-        Actor historicalSableClaim = CmiData.load(afterClaim, null).claim(reusedPosition);
-        Actor afterSublevelRemoval = CombatServices.activeLandClaim(historicalSableClaim);
-        check(afterSublevelRemoval.owner() == null && "".equals(afterSublevelRemoval.iff()) && ship.equals(afterSublevelRemoval.platform()),
-                "a preserved Sable claim cannot regain authority when its sublevel is absent or its position is reused");
-        Actor terrestrialClaim = new Actor(ownerB, "land-iff", null);
-        check(CombatServices.activeLandClaim(terrestrialClaim) == terrestrialClaim,
-                "historical terrestrial claims retain their existing owner and IFF behavior");
+                "saving preserved component history does not rewrite historical ship records");
+        CmiData reloadedData = CmiData.load(afterClaim, null);
+        Actor historicalSableClaim = reloadedData.legacyClaim(reusedPosition);
+        check(historicalSableClaim != null && ownerB.equals(historicalSableClaim.owner()) && ship.equals(historicalSableClaim.platform()) &&
+                        "historical-coordinate-iff".equals(historicalSableClaim.iff()),
+                "coordinate claim bytes remain preserved as history without becoming a Sable or land owner source");
+        check(!LandComponentOwnership.resolveWorld(false, false, null, "", new CompoundTag()).confirmed(),
+                "an absent or replaced component cannot regain authority from its preserved coordinate entry");
+        CompoundTag terrestrialComponent = new CompoundTag();
+        terrestrialComponent.putUUID("cmiOwner", ownerA);
+        Actor terrestrialOwner = LandComponentOwnership.resolveWorld(true, false, null, "", terrestrialComponent).actor();
+        check(ownerA.equals(terrestrialOwner.owner()) && "".equals(terrestrialOwner.iff()),
+                "current terrestrial identity comes from its component NBT rather than a historical coordinate record");
         check(SableOwnershipAdapter.mayClaimBlock(false), "terrestrial CMI claim remains allowed");
         check(!SableOwnershipAdapter.mayClaimBlock(true), "CMI claim cannot assign a Sable sublevel owner");
 
@@ -138,9 +150,8 @@ public final class SableOwnershipAdapterRegression {
         check(combat.contains("if(e instanceof Projectile p)return projectileActor(tag,()->p.getOwner()==null?null:actor(level,p.getOwner()))") &&
                         combat.indexOf("if(e instanceof Projectile p)return projectileActor") < combat.indexOf("if(projectile(e))"),
                 "production resolves every native Projectile before applying the separate military whitelist");
-        check(combat.contains("if(claimed!=null)return activeLandClaim(claimed)") &&
-                        combat.indexOf("if(claimed!=null)return activeLandClaim(claimed)") < combat.indexOf("hasUUID(\"cmiOwner\")"),
-                "production rejects stale Sable claim authority before consulting block NBT");
+        check(!combat.contains("legacyClaim(") && combat.contains("LandComponentOwnership.resolve(level.getBlockEntity(pos))"),
+                "production ignores position-keyed historical claims and resolves only the current land component");
         check(combat.contains("actorWithNativeIff(subLevelId,ownership,computer.owner(),computer.iffCode())") &&
                         mounted.contains("actorWithNativeIff(shipUuid, ownership, computer.owner(), computer.iffCode())"),
                 "direct and mounted Sable ballistic computers use the guarded production IFF resolver");
