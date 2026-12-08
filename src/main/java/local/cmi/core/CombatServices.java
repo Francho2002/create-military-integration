@@ -7,11 +7,13 @@ import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.*;
+import java.util.function.Function;
 import local.cmi.diplomacy.FtbDiplomacyAdapter;
 import local.cmi.diplomacy.FtbDiplomacyProperties;
 import local.cmi.diplomacy.FtbTerritoryAdapter;
@@ -170,10 +172,29 @@ public final class CombatServices {
         if(samePlatformFriendly(a,targetActor,targetProjectile))return Relation.FRIEND;
         if(a.owner().equals(c.owner()))return Relation.FRIEND;
         if(c.id().kind()==TargetId.Kind.SABLE){var container=SubLevelContainer.getContainer(l);var s=container==null?null:container.getSubLevel(c.id().uuid());if(s!=null){var crews=crewsBySublevel==null?com.mrvew.firecontrol.target.Sensor.crews(l):crewsBySublevel;if(Iff.ship(l,allegiance,c.id().uuid(),s.getName(),crews.getOrDefault(c.id().uuid(),List.of()))==Iff.Side.FRIEND)return Relation.FRIEND;}}
-        if(c.owner()!=null)return resolveKnownOwnerRelation(a.owner(),c.owner(),Iff.playerId(l,allegiance,c.owner())==Iff.Side.FRIEND,
+        if(c.owner()!=null)return resolveKnownOwnerRelation(a.owner(),c.owner(),
+                nativePlayerSide(l,allegiance,c.owner())==Iff.Side.FRIEND,
                 pair==null?Relation.UNKNOWN:pair.observerRelation());
         if(c.id().kind()==TargetId.Kind.ENTITY&&l.getEntity(c.id().uuid()) instanceof Enemy)return Relation.ENEMY;
         return Relation.UNKNOWN;
+    }
+    /** Use Better Targeting's full player check when online; retain UUID-only evidence offline. */
+    private static Iff.Side nativePlayerSide(ServerLevel level,Iff.Allegiance allegiance,UUID playerId){
+        if(level==null||allegiance==null||allegiance.owner()==null||playerId==null)return Iff.Side.UNKNOWN;
+        server(level);
+        ServerPlayer player=level.getServer().getPlayerList().getPlayer(playerId);
+        return resolveNativePlayerSide(playerId,player,
+                online->Iff.player(level,allegiance,online),
+                id->Iff.playerId(level,allegiance,id));
+    }
+    /** Shared production branch and deterministic seam for the online/offline native IFF choice. */
+    static <P> Iff.Side resolveNativePlayerSide(UUID playerId,P onlinePlayer,
+            Function<? super P,Iff.Side> onlineEvidence,Function<UUID,Iff.Side> uuidEvidence){
+        if(playerId==null)return Iff.Side.UNKNOWN;
+        Iff.Side side=onlinePlayer!=null
+                ?onlineEvidence==null?null:onlineEvidence.apply(onlinePlayer)
+                :uuidEvidence==null?null:uuidEvidence.apply(playerId);
+        return side==null?Iff.Side.UNKNOWN:side;
     }
     public static boolean nativeAllegianceMatches(Actor actor, Iff.Allegiance allegiance) {
         return actor != null && actor.owner() != null && allegiance != null &&

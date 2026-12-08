@@ -26,6 +26,9 @@ public final class BetterTargetingIntegrationRegression {
     public static void main(String[] args) throws Exception {
         ownAndFactionContacts();
         nativeFriendsAndNeutrality();
+        nativePlayerEvidenceRouting();
+        firingIdentityConsistency();
+        directRadarPlayerEligibility();
         directedHostilityAndTerritoryPolicies();
         warAndUnknownContacts();
         unknownHostileAndLegacyMobs();
@@ -68,6 +71,113 @@ public final class BetterTargetingIntegrationRegression {
         Contact neutral = entity(Contact.Kind.PLAYER, FIRST, Iff.Side.UNKNOWN, 2);
         check(filtered(neutral, denied(Relation.NEUTRAL)).isEmpty(), "mutual neutrality is not projected to ENEMY");
         check(filtered(neutral, denied(Relation.UNKNOWN)).isEmpty(), "unresolvable contact is not projected to ENEMY");
+    }
+
+    private static void nativePlayerEvidenceRouting() {
+        AtomicInteger liveCalls = new AtomicInteger();
+        AtomicInteger uuidCalls = new AtomicInteger();
+        Iff.Side byFriendName = CombatServices.resolveNativePlayerSide(FIRST, "KxFriend",
+                name -> { liveCalls.incrementAndGet(); return name.equals("KxFriend") ? Iff.Side.FRIEND : Iff.Side.ENEMY; },
+                id -> { uuidCalls.incrementAndGet(); return Iff.Side.ENEMY; });
+        check(byFriendName == Iff.Side.FRIEND && liveCalls.get() == 1 && uuidCalls.get() == 0,
+                "an online player is checked through native Iff.player, including configured friend names");
+
+        Iff.Side byScoreboard = CombatServices.resolveNativePlayerSide(SECOND, "ScoreboardAlly",
+                name -> { liveCalls.incrementAndGet(); return name.equals("ScoreboardAlly") ? Iff.Side.FRIEND : Iff.Side.ENEMY; },
+                id -> { uuidCalls.incrementAndGet(); return Iff.Side.ENEMY; });
+        check(byScoreboard == Iff.Side.FRIEND && liveCalls.get() == 2 && uuidCalls.get() == 0,
+                "an online player uses native Iff.player so scoreboard-team evidence is available");
+
+        Iff.Side byUuid = CombatServices.resolveNativePlayerSide(THIRD, null,
+                name -> { liveCalls.incrementAndGet(); return Iff.Side.ENEMY; },
+                id -> { uuidCalls.incrementAndGet(); return id.equals(THIRD) ? Iff.Side.FRIEND : Iff.Side.ENEMY; });
+        check(byUuid == Iff.Side.FRIEND && liveCalls.get() == 2 && uuidCalls.get() == 1,
+                "offline identities retain native Iff.playerId UUID evidence");
+        Iff.Side byFtb = CombatServices.resolveNativePlayerSide(THIRD, "FtbTeammate",
+                name -> { liveCalls.incrementAndGet(); return name.equals("FtbTeammate") ? Iff.Side.FRIEND : Iff.Side.ENEMY; },
+                id -> { uuidCalls.incrementAndGet(); return Iff.Side.ENEMY; });
+        check(byFtb == Iff.Side.FRIEND && liveCalls.get() == 3 && uuidCalls.get() == 1,
+                "online FTB friendship is obtained through native Iff.player, not inferred from ENEMY");
+
+        check(CombatServices.resolveKnownOwnerRelation(FIRST, SECOND, false, Relation.NEUTRAL) == Relation.NEUTRAL,
+                "native Iff.Side.ENEMY is not converted into CMI combat authorization");
+    }
+
+    private static void firingIdentityConsistency() {
+        Iff.Allegiance ownerOne = allegiance(FIRST);
+        Actor remoteComputer = new Actor(FIRST, "IFF-ALPHA", SECOND);
+        Actor remoteWeapon = new Actor(FIRST, "IFF-ALPHA", THIRD);
+        check(identityContext(remoteComputer, remoteWeapon, ownerOne, true, true, true, true, true),
+                "a current remote mount remains authorized across different platforms for the same owner");
+
+        Actor enemyComputer = new Actor(SECOND, "IFF-ENEMY", SECOND);
+        check(!identityContext(enemyComputer, remoteWeapon, allegiance(SECOND), true, true, true, true, true),
+                "an enemy-owned computer cannot lend its Allegiance to an allied aircraft");
+        Actor currentAircraftOwner = new Actor(FIRST, "IFF-ALPHA", THIRD);
+        Actor staleComputerComponent = new Actor(null, "", SECOND);
+        check(!identityContext(staleComputerComponent, currentAircraftOwner, allegiance(SECOND),
+                        true, true, true, true, true),
+                "a computer left by a former Sable owner cannot retain authority after transfer");
+        check(!identityContext(currentAircraftOwner, currentAircraftOwner, allegiance(SECOND),
+                        true, true, true, true, true),
+                "a transferred aircraft rejects the former owner's stale native Allegiance");
+        check(!identityContext(new Actor(FIRST, "IFF-ALPHA", SECOND),
+                        new Actor(SECOND, "IFF-ENEMY", THIRD), ownerOne, true, true, true, true, true),
+                "computer and weapon owners must agree with the native Allegiance owner");
+        check(!identityContext(remoteComputer, remoteWeapon, ownerOne, false, true, true, true, true),
+                "a missing or stale computer/mount component fails closed");
+        check(!identityContext(remoteComputer, remoteWeapon, ownerOne, true, false, true, true, true),
+                "components in inconsistent dimensions fail closed");
+        check(!identityContext(remoteComputer, remoteWeapon, ownerOne, true, true, false, true, true),
+                "the active Better Targeting control-state link is required");
+        check(!identityContext(remoteComputer, remoteWeapon, ownerOne, true, true, true, false, true) &&
+                !identityContext(remoteComputer, remoteWeapon, ownerOne, true, true, true, true, false),
+                "unconfirmed ownership of either current platform fails closed");
+        Object currentState = new Object();
+        check(BetterTargetingContactAdapter.controlStateMatches(currentState, currentState) &&
+                !BetterTargetingContactAdapter.controlStateMatches(currentState, new Object()) &&
+                !BetterTargetingContactAdapter.controlStateMatches(null, currentState),
+                "control authority is bound to the exact state selected by Better Targeting");
+    }
+
+    private static boolean identityContext(Actor computer, Actor weapon, Iff.Allegiance allegiance,
+            boolean componentsCurrent, boolean sameDimension, boolean controlLinked,
+            boolean computerConfirmed, boolean weaponConfirmed) {
+        return BetterTargetingContactAdapter.authorizedIdentityContext(
+                new BetterTargetingContactAdapter.FireControlIdentity(computer, weapon, allegiance),
+                componentsCurrent, sameDimension, controlLinked, computerConfirmed, weaponConfirmed);
+    }
+
+    private static Iff.Allegiance allegiance(UUID owner) {
+        return new Iff.Allegiance(owner, "Owner", java.util.Set.of("KxFriend", "ScoreboardAlly"),
+                java.util.Set.of(SECOND), "IFF-ALPHA");
+    }
+
+    private static void directRadarPlayerEligibility() {
+        check(!entityEligible(true, true, true, true, true, true, false, false),
+                "a creative player selected directly from radar is denied at final authorization");
+        check(!entityEligible(true, true, true, true, true, false, true, false),
+                "a spectator selected directly from radar is denied at final authorization");
+        check(entityEligible(true, true, true, true, true, false, false, false),
+                "a current survival player remains within the original target categories");
+        check(!entityEligible(false, false, false, false, true, false, false, false),
+                "a removed player selected directly from radar is denied");
+        check(!entityEligible(true, true, false, true, true, false, false, false),
+                "a player in another dimension is denied at final authorization");
+        check(!entityEligible(true, true, true, false, true, false, false, false),
+                "a key that does not match the current entity UUID is denied");
+        check(entityEligible(true, true, true, true, false, false, false, true) &&
+                !entityEligible(true, true, true, true, false, false, false, false),
+                "non-player entity targets remain limited to the original hostile-mob class");
+        check(!NeutralizationPolicy.authorizes("minecraft:player", true, true, true, true,
+                        Relation.NEUTRAL, false),
+                "Better Targeting selection does not extend neutralization authorization");
+    }
+
+    private static boolean entityEligible(boolean exists, boolean alive, boolean sameDimension,
+            boolean identityMatches, boolean player, boolean creative, boolean spectator, boolean hostileMob) {
+        return BetterTargetingContactAdapter.entityTargetEligible(exists, alive, sameDimension,
+                identityMatches, player, creative, spectator, hostileMob);
     }
 
     private static void directedHostilityAndTerritoryPolicies() {

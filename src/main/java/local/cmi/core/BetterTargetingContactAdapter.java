@@ -1,10 +1,13 @@
 package local.cmi.core;
 
 import com.mrvew.firecontrol.block.BallisticComputerBlockEntity;
+import com.mrvew.firecontrol.control.ComputerFireControl;
+import com.mrvew.firecontrol.control.FireControlAccess;
 import com.mrvew.firecontrol.iff.Iff;
 import com.mrvew.firecontrol.target.AutoTargeting;
 import com.mrvew.firecontrol.target.Contact;
 import com.mrvew.firecontrol.target.Sensor;
+import com.happysg.radar.block.behavior.networks.WeaponFiringControl;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,6 +23,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import rbasamoyai.createbigcannons.cannon_control.contraption.AbstractMountedCannonContraption;
 
 /**
  * Adapts Better Targeting's identity-bearing contacts to CMI's current combat authorization.
@@ -28,6 +32,9 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class BetterTargetingContactAdapter {
     public record TargetReference(TargetId id, boolean missile) {}
+
+    /** Ephemeral identity context; it never persists authority or requires identical platforms. */
+    record FireControlIdentity(Actor computerActor, Actor weaponActor, Iff.Allegiance nativeAllegiance) {}
 
     /** One-operation authorization result used by the production list adapter and regressions. */
     public record CandidateAuthority(boolean identityValid, boolean combatAuthorized,
@@ -39,14 +46,15 @@ public final class BetterTargetingContactAdapter {
      * Runs at the three allContacts() read points in ComputerFireControl.resolveTarget. The list
      * is filtered and copied only for this selection operation; no authorization cache persists.
      */
-    public static List<Contact> contactsForSelection(BallisticComputerBlockEntity computer,
-                                                      List<Contact> original) {
-        if (computer == null || computer.isRemoved() || !(computer.getLevel() instanceof ServerLevel level))
-            return List.of();
-        Actor observer = CombatServices.actor(level, computer.getBlockPos());
-        Iff.Allegiance allegiance = computer.allegiance(level);
-        if (!CombatServices.nativeAllegianceMatches(observer, allegiance) ||
-                !CombatServices.identityConfirmed(level, observer)) return List.of();
+    public static List<Contact> contactsForSelection(BallisticComputerBlockEntity contactComputer,
+            List<Contact> original, WeaponFiringControl wfc, FireControlAccess access,
+            ComputerFireControl.State state, BallisticComputerBlockEntity selectedComputer,
+            ServerLevel level) {
+        if (contactComputer == null || contactComputer != selectedComputer) return List.of();
+        Optional<FireControlIdentity> context = currentFireControlIdentity(wfc, access, state, selectedComputer, level);
+        if (context.isEmpty()) return List.of();
+        Actor observer = context.get().weaponActor();
+        Iff.Allegiance allegiance = context.get().nativeAllegiance();
 
         // Sensor.crews walks the active player set. Compute it once for this selection operation.
         Map<UUID, List<ServerPlayer>> crews = Sensor.crews(level);
@@ -98,11 +106,14 @@ public final class BetterTargetingContactAdapter {
         UUID id = reference.id().uuid();
         if (reference.id().kind() == TargetId.Kind.ENTITY) {
             Entity entity = level.getEntity(id);
-            if (entity == null || !entity.isAlive() || entity.level() != level || !entity.getUUID().equals(id)) return false;
+            boolean current = entity != null && entity.isAlive() && entity.level() == level && entity.getUUID().equals(id);
             return switch (kind) {
-                case PLAYER -> entity instanceof Player player && !player.isSpectator() && !player.isCreative();
-                case FLYER -> entity instanceof LivingEntity living && living instanceof Enemy && Sensor.isFlyer(living);
-                case MOB -> entity instanceof LivingEntity living && living instanceof Enemy && !Sensor.isFlyer(living);
+                case PLAYER -> entityTargetEligible(entity != null, entity != null && entity.isAlive(),
+                        entity != null && entity.level() == level, entity != null && entity.getUUID().equals(id),
+                        entity instanceof Player, entity instanceof Player player && player.isCreative(),
+                        entity instanceof Player player && player.isSpectator(), false);
+                case FLYER -> current && entity instanceof LivingEntity living && living instanceof Enemy && Sensor.isFlyer(living);
+                case MOB -> current && entity instanceof LivingEntity living && living instanceof Enemy && !Sensor.isFlyer(living);
                 default -> false;
             };
         }
@@ -157,15 +168,63 @@ public final class BetterTargetingContactAdapter {
         return decisions.computeIfAbsent(id, evaluate);
     }
 
-    /** Fresh authorization for the Target record returned by ComputerFireControl.resolveTarget. */
-    public static boolean authorizeResolvedTarget(ServerLevel level, BallisticComputerBlockEntity computer,
-            net.minecraft.core.BlockPos firingMount, String key) {
-        if (level == null || computer == null || computer.isRemoved() || computer.getLevel() != level ||
-                firingMount == null || !level.hasChunkAt(firingMount)) return false;
-        Actor observer = CombatServices.actor(level, firingMount);
+    /** Shared identity rule for selection and final resolution. Platform UUIDs may differ. */
+    static boolean authorizedIdentityContext(FireControlIdentity context, boolean componentsCurrent,
+            boolean sameDimension, boolean controlLinked, boolean computerOwnerConfirmed,
+            boolean weaponOwnerConfirmed) {
+        if (context == null || !componentsCurrent || !sameDimension || !controlLinked ||
+                !computerOwnerConfirmed || !weaponOwnerConfirmed) return false;
+        Actor computer = context.computerActor();
+        Actor weapon = context.weaponActor();
+        Iff.Allegiance allegiance = context.nativeAllegiance();
+        return computer != null && weapon != null && !computer.historicalLaunch() && !weapon.historicalLaunch() &&
+                CombatServices.nativeAllegianceMatches(computer, allegiance) &&
+                CombatServices.nativeAllegianceMatches(weapon, allegiance);
+    }
+
+    static boolean controlStateMatches(Object accessState, Object resolvingState) {
+        return accessState != null && accessState == resolvingState;
+    }
+
+    /** Re-resolves the linked computer and mounted weapon through Better Targeting's live control call. */
+    private static Optional<FireControlIdentity> currentFireControlIdentity(WeaponFiringControl wfc,
+            FireControlAccess access, ComputerFireControl.State state,
+            BallisticComputerBlockEntity computer, ServerLevel level) {
+        if (wfc == null || access == null || state == null || computer == null || level == null ||
+                !controlStateMatches(access.fc$state(), state) || wfc.level != level ||
+                computer.isRemoved() || computer.getLevel() != level || wfc.cannonMount == null ||
+                wfc.cannonMount.isRemoved() || !wfc.cannonMount.isCurrent() ||
+                wfc.cannonMount.getLevel() != level) return Optional.empty();
+
+        var computerPos = computer.getBlockPos();
+        var mountPos = wfc.cannonMount.getBlockPos();
+        var mountBlock = wfc.cannonMount.blockEntity();
+        if (computerPos == null || mountPos == null || mountBlock == null || mountBlock.isRemoved() ||
+                !level.hasChunkAt(computerPos) ||
+                !level.hasChunkAt(mountPos) || level.getBlockEntity(computerPos) != computer ||
+                level.getBlockEntity(mountPos) != mountBlock) return Optional.empty();
+        var mounted = wfc.cannonMount.getContraption();
+        if (mounted == null || !mounted.isAlive() ||
+                !(mounted.getContraption() instanceof AbstractMountedCannonContraption)) return Optional.empty();
+
+        Actor computerActor = CombatServices.actor(level, computerPos);
+        Actor weaponActor = CombatServices.actor(level, mountPos);
         Iff.Allegiance allegiance = computer.allegiance(level);
-        if (!CombatServices.nativeAllegianceMatches(observer, allegiance) ||
-                !CombatServices.identityConfirmed(level, observer)) return false;
+        FireControlIdentity identity = new FireControlIdentity(computerActor, weaponActor, allegiance);
+        if (!authorizedIdentityContext(identity, true, true, true,
+                CombatServices.identityConfirmed(level, computerActor),
+                CombatServices.identityConfirmed(level, weaponActor))) return Optional.empty();
+        return Optional.of(identity);
+    }
+
+    /** Fresh authorization for the Target record returned by ComputerFireControl.resolveTarget. */
+    public static boolean authorizeResolvedTarget(WeaponFiringControl wfc, FireControlAccess access,
+            ComputerFireControl.State state, BallisticComputerBlockEntity computer,
+            ServerLevel level, String key) {
+        Optional<FireControlIdentity> context = currentFireControlIdentity(wfc, access, state, computer, level);
+        if (context.isEmpty()) return false;
+        Actor observer = context.get().weaponActor();
+        Iff.Allegiance allegiance = context.get().nativeAllegiance();
         Optional<TargetReference> reference = identifyTargetKey(key);
         if (reference.isEmpty() || !currentTargetMatchesKey(level, reference.get())) return false;
         Map<UUID, List<ServerPlayer>> crews = Sensor.crews(level);
@@ -198,12 +257,23 @@ public final class BetterTargetingContactAdapter {
     private static boolean currentTargetMatchesKey(ServerLevel level, TargetReference reference) {
         if (reference.id().kind() == TargetId.Kind.ENTITY) {
             Entity entity = level.getEntity(reference.id().uuid());
-            return entity != null && entity.isAlive() && entity.level() == level &&
-                    entity.getUUID().equals(reference.id().uuid());
+            UUID id = reference.id().uuid();
+            boolean hostileMob = entity instanceof LivingEntity && entity instanceof Enemy;
+            return entityTargetEligible(entity != null, entity != null && entity.isAlive(),
+                    entity != null && entity.level() == level, entity != null && entity.getUUID().equals(id),
+                    entity instanceof Player, entity instanceof Player player && player.isCreative(),
+                    entity instanceof Player player && player.isSpectator(), hostileMob);
         }
         var container = SubLevelContainer.getContainer(level);
         var subLevel = container == null ? null : container.getSubLevel(reference.id().uuid());
         return subLevel != null && !subLevel.isRemoved() && Sensor.isMissile(subLevel) == reference.missile();
+    }
+
+    /** The final key-only route admits exactly the player and hostile-mob classes Sensor scans. */
+    static boolean entityTargetEligible(boolean exists, boolean alive, boolean sameDimension,
+            boolean identityMatches, boolean player, boolean creative, boolean spectator, boolean hostileMob) {
+        if (!exists || !alive || !sameDimension || !identityMatches) return false;
+        return player ? !creative && !spectator : hostileMob;
     }
 
     /** Shared final gate makes stale side snapshots and stale target keys non-authoritative. */

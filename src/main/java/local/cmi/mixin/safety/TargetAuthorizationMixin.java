@@ -20,10 +20,9 @@ public abstract class TargetAuthorizationMixin {
             String battery, String gun, CallbackInfoReturnable<Object> result) {
         Object selected = result.getReturnValue();
         if (selected == null) return;
-        if (wfc == null || wfc.cannonMount == null || computer == null) { result.setReturnValue(null); return; }
-        if (wfc.cannonMount.getLevel() != level) { result.setReturnValue(null); return; }
+        if (wfc == null || computer == null) { result.setReturnValue(null); return; }
         String key = ((ComputerTargetAccess)selected).cmi$key();
-        if (!BetterTargetingContactAdapter.authorizeResolvedTarget(level, computer,
-                wfc.cannonMount.getBlockPos(), key)) result.setReturnValue(null);
+        if (!BetterTargetingContactAdapter.authorizeResolvedTarget(wfc, access, state,
+                computer, level, key)) result.setReturnValue(null);
     }
 }
