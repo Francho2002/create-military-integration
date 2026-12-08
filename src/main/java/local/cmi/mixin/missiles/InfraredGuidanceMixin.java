@@ -120,14 +120,12 @@ public abstract class InfraredGuidanceMixin {
         if (!ManagedGuidanceData.validMode(cmi$data())) { cmi$abortFlight(server, missile); return; }
         CompoundTag tag = cmi$data();
         if (!tag.hasUUID("cmiOwner")) { cmi$abortFlight(server, missile); return; }
-        Actor activeLauncher = new Actor(tag.getUUID("cmiOwner"), tag.getString("cmiIff"), tag.hasUUID("cmiPlatform") ? tag.getUUID("cmiPlatform") : null);
-        Actor actor = CombatServices.projectileAuthor(missile.getPersistentData());
-        if (actor == null) actor = activeLauncher;
-        missile.getPersistentData().putBoolean("cmiManagedShot", true);
-        missile.getPersistentData().putUUID("cmiOwner", actor.owner());
-        missile.getPersistentData().putString("cmiIff", actor.iff());
-        if (actor.platform() != null) missile.getPersistentData().putUUID("cmiPlatform", actor.platform());
-        CombatServices.markLaunchAttribution(missile.getPersistentData(), server, actor);
+        CompoundTag missileData=missile.getPersistentData();
+        Actor activeLauncher=new Actor(tag.getUUID("cmiOwner"),tag.getString("cmiIff"),
+                tag.hasUUID("cmiPlatform")?tag.getUUID("cmiPlatform"):null);
+        Actor actor=CombatServices.preserveOrRecordLaunchAttribution(missileData,server,activeLauncher);
+        if(actor==null){cmi$abortFlight(server,missile);return;}
+        missileData.putBoolean("cmiManagedShot",true);
         Optional<MilitaryContact> found = cmi$id().flatMap(id -> CombatServices.resolve(server, id));
         boolean interceptor = tag.getBoolean("cmiInterceptor");
         if (actor.owner() == null || found.isEmpty() || (interceptor ? !found.get().projectile() : !found.get().hot()) ||

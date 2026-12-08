@@ -30,8 +30,16 @@ public final class ShotContextRegression {
         String ownership = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/mixin/safety/ShotOwnershipMixin.java"));
         check(ownership.contains("MountedMunitionsLauncherContraption") && ownership.contains("@WrapMethod(method=\"fireShot\")"), "Neo Warfare launcher uses the authentic scoped fireShot hook");
         check(ownership.contains("ShotContext.push(CombatServices.actor(level,carrier))") && ownership.contains("finally{ShotContext.pop();}"), "launcher provenance is limited to its native shot call");
-        check(main.contains("ShotContext.current()") && main.contains("CombatServices.projectile(event.getEntity())") && main.contains("t.putUUID(\"cmiOwner\",actor.owner())"), "entity join receives owner only from launch context");
-        check(main.contains("t.putUUID(\"cmiPlatform\",actor.platform())"), "platform provenance is copied when known");
+        String combat = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/core/CombatServices.java"));
+        check(main.contains("ShotContext.current()") && main.contains("CombatServices.projectile(event.getEntity())") &&
+                main.contains("if(!CombatServices.recordLaunchAttribution(t,level,actor))CombatServices.clearLaunchAttribution(t)"),
+                "entity join delegates launch attribution to the identity-checked writer");
+        check(combat.contains("tag.putUUID(\"cmiOwner\",actor.owner())") &&
+                combat.contains("if(actor.platform()!=null)tag.putUUID(\"cmiPlatform\",actor.platform())") &&
+                combat.contains("marker.test(tag)"), "attribution writer records owner/platform only after identity confirmation and marker acceptance");
+        check(combat.contains("clearLaunchAttribution(tag)") &&
+                combat.contains("if(marker==null||!marker.test(tag)||projectileAuthor(tag)==null)"),
+                "failed launch accreditation or marker removes incompatible residual attribution fields");
         String adapters = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/weapons/WeaponAdapters.java"));
         check(adapters.contains("ShotContext.runManaged(() -> cannon.fireShot(level, entity))"), "CIWS dispatches through native cannon fire with managed provenance");
         System.out.println("ShotContext regression checks passed");

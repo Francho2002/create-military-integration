@@ -13,7 +13,11 @@ public final class OperationalCore {
 
     public enum CombatBasis { NONE, DIRECTED_HOSTILITY, RECIPROCAL_WAR, TERRITORIAL_DEFENSE, LEGACY_HOSTILE_MOB }
 
-    public record Identity(UUID owner, UUID platform, boolean confirmed) {}
+    public record Identity(UUID owner, UUID platform, boolean confirmed, boolean historicalLaunch) {
+        public Identity(UUID owner, UUID platform, boolean confirmed) {
+            this(owner, platform, confirmed, false);
+        }
+    }
 
     public record Diplomacy(boolean available, Relation observerRelation,
                             boolean observerHostileToTarget, boolean targetHostileToObserver,
@@ -58,7 +62,8 @@ public final class OperationalCore {
             return denied(relation);
 
         boolean sameOwner = e.observer().owner().equals(e.target().owner());
-        boolean samePlatform = e.observer().platform() != null &&
+        boolean samePlatform = !e.observer().historicalLaunch() && !e.target().historicalLaunch() &&
+                e.observer().platform() != null &&
                 e.observer().platform().equals(e.target().platform()) &&
                 e.targetId().kind() == TargetId.Kind.SABLE;
         boolean sameOwnerOrPlatform = sameOwner || samePlatform;
@@ -107,11 +112,12 @@ public final class OperationalCore {
         boolean territorialBlocked = e.protection().iffClaim() || e.protection().ftbTerritory();
         boolean blockedForCombat = e.protection().independent() || e.protection().pvp() ||
                 territorialBlocked && !territoryException;
-        boolean authorized = e.targetCurrent() && e.observer().confirmed() && basis != CombatBasis.NONE && !blockedForCombat;
+        boolean authorized = e.territory().known() && e.targetCurrent() && e.observer().confirmed() &&
+                basis != CombatBasis.NONE && !blockedForCombat;
         // Corridor traversal retains the old stricter gate. Contextual defense never makes an
         // enemy hull penetrable and no classification snapshot can authorize the transit.
         boolean blockedForTransit = e.protection().independent() || e.protection().pvp() || territorialBlocked;
-        boolean transit = e.targetCurrent() && e.observer().confirmed() && !blockedForTransit &&
+        boolean transit = e.territory().known() && e.targetCurrent() && e.observer().confirmed() && !blockedForTransit &&
                 (hostileMob || identitiesKnown && relation == Relation.ENEMY);
         return new Decision(state, relation, basis, authorized, transit, territoryException);
     }

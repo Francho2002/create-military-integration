@@ -17,6 +17,7 @@ public final class OperationalCoreRegression {
     public static void main(String[] args) {
         ownUnit();
         ownPlatform();
+        historicalPlatformIdentity();
         diplomaticAlly();
         nativeIffAlly();
         neutralMutuality();
@@ -31,6 +32,8 @@ public final class OperationalCoreRegression {
         thirdPartyPvpAndColony();
         defenseDoesNotAuthorizeStructureOrRetaliation();
         projectileHistoryAndNeutralization();
+        launchAttributionLifecycle();
+        territoryUnknownFailsClosed();
         hostileMobAndStaleSnapshot();
         if (assertions < 43) throw new AssertionError("Expected at least 43 operational cases, got " + assertions);
         System.out.println("Operational core regression passed: " + assertions + " assertions");
@@ -46,6 +49,40 @@ public final class OperationalCoreRegression {
                 .target(identity(TARGET, PLATFORM, true)).observer(identity(OBSERVER, PLATFORM, true)).build();
         var d = evaluate(e);
         check(d.state() == OperationalState.FRIENDLY && !d.combatAuthorized(), "same Sable platform is friendly");
+    }
+
+    private static void historicalPlatformIdentity() {
+        Actor historicalObserver=Actor.historicalLaunch(OBSERVER,"old-iff",PLATFORM);
+        Actor currentTarget=new Actor(TARGET,"current-iff",PLATFORM);
+        Actor historicalTarget=Actor.historicalLaunch(TARGET,"old-iff",PLATFORM);
+        Actor currentObserver=new Actor(OBSERVER,"current-iff",PLATFORM);
+        check(!CombatServices.samePlatformFriendly(historicalObserver,currentTarget,false),
+                "historical observer platform does not imply current membership by the target");
+        check(!CombatServices.samePlatformFriendly(currentObserver,historicalTarget,true),
+                "historical target platform remains excluded symmetrically");
+        check(CombatServices.samePlatformFriendly(currentObserver,currentTarget,false),
+                "two current actors on the same platform retain the shared-platform friend rule");
+        check(!CombatServices.samePlatformFriendly(currentObserver,currentTarget,true),
+                "projectile target exclusion remains in place for current platform actors");
+        check(!historicalObserver.hasCurrentPlatformMembership()&&
+                        historicalTarget.hasCurrentPlatformMembership()==false&&currentObserver.hasCurrentPlatformMembership(),
+                "historical launch platforms are not treated as current membership evidence");
+        check(CombatServices.resolveKnownOwnerRelation(OBSERVER,OBSERVER,false,Relation.NEUTRAL)==Relation.FRIEND&&
+                        CombatServices.resolveKnownOwnerRelation(OBSERVER,TARGET,true,Relation.ENEMY)==Relation.FRIEND&&
+                        CombatServices.resolveKnownOwnerRelation(OBSERVER,TARGET,false,Relation.NEUTRAL)==Relation.NEUTRAL,
+                "owner and native IFF friendship remain while platform history alone does not change relation");
+
+        var historicObserverDecision=evaluate(base().targetId(new TargetId(TargetId.Kind.SABLE,SABLE_TARGET))
+                .observer(identity(OBSERVER,PLATFORM,true,true)).target(identity(TARGET,PLATFORM,true)).build());
+        var historicTargetDecision=evaluate(base().targetId(new TargetId(TargetId.Kind.SABLE,SABLE_TARGET))
+                .observer(identity(OBSERVER,PLATFORM,true)).target(identity(TARGET,PLATFORM,true,true)).build());
+        var diplomaticAllyOnSharedPlatform=evaluate(base().targetId(new TargetId(TargetId.Kind.SABLE,SABLE_TARGET))
+                .observer(identity(OBSERVER,PLATFORM,true,true)).target(identity(TARGET,PLATFORM,true))
+                .relation(Relation.FRIEND).build());
+        check(historicObserverDecision.state()!=OperationalState.FRIENDLY&&
+                        historicTargetDecision.state()!=OperationalState.FRIENDLY&&
+                        diplomaticAllyOnSharedPlatform.state()==OperationalState.FRIENDLY,
+                "OperationalCore excludes historical platform evidence for observer and target");
     }
 
     private static void diplomaticAlly() {
@@ -243,11 +280,75 @@ public final class OperationalCoreRegression {
         var mob = evaluate(base().target(identity(null, null, false)).relation(Relation.ENEMY)
                 .outgoing(false).incoming(false).legacyMob(true).build());
         var stale = evaluate(base().relation(Relation.ENEMY).outgoing(true).current(false).build());
+        var unknownTerritoryMob=evaluate(base().target(identity(null,null,false)).relation(Relation.ENEMY)
+                .legacyMob(true).territory(new OperationalCore.Territory(false,false,false,
+                        FtbDiplomacyProperties.TerritorialPolicy.WARNING,false))
+                .protection(protection(false,false,false,false)).build());
         check(mob.state() == OperationalState.UNKNOWN && mob.combatAuthorized() &&
                         mob.basis() == OperationalCore.CombatBasis.LEGACY_HOSTILE_MOB,
                 "ownerless hostile mob retains legacy combat behavior but remains unidentified");
         check(!stale.combatAuthorized() && !stale.transitAuthorized(),
                 "stale radar contact cannot authorize combat or transit");
+        check(!unknownTerritoryMob.combatAuthorized()&&!unknownTerritoryMob.transitAuthorized(),
+                "known hostile-mob behavior does not authorize actions when territory is indeterminate");
+    }
+
+    private static void launchAttributionLifecycle() {
+        var legacy=new net.minecraft.nbt.CompoundTag();
+        legacy.putUUID("cmiOwner",OBSERVER);legacy.putString("cmiIff","old-iff");legacy.putUUID("cmiPlatform",PLATFORM);
+        var before=legacy.copy();boolean[] markerCalled={false};
+        Actor preserved=CombatServices.preserveOrRecordLaunchAttribution(legacy,new Actor(TARGET,"new-iff",SABLE_TARGET),false,
+                tag->{markerCalled[0]=true;return CombatServices.markLaunchAttribution(tag,false);});
+        check(preserved!=null&&preserved.owner().equals(OBSERVER)&&preserved.historicalLaunch()&&legacy.equals(before)&&!markerCalled[0],
+                "valid legacy historical tuple is read unchanged and is not reconstructed during flight");
+        check(CombatServices.requiresLaunchAttribution(new net.minecraft.nbt.CompoundTag()),
+                "missing historical attribution is identified for one-time capture");
+
+        var incomplete=new net.minecraft.nbt.CompoundTag();
+        incomplete.putUUID("cmiOwner",OBSERVER);incomplete.putString("cmiPlatform","invalid-stale-platform");
+        check(CombatServices.projectileAuthor(incomplete)==null&&CombatServices.requiresLaunchAttribution(incomplete),
+                "incomplete historical metadata does not resolve as a launch author");
+        markerCalled[0]=false;
+        Actor failed=CombatServices.preserveOrRecordLaunchAttribution(incomplete,new Actor(TARGET,"new-iff",SABLE_TARGET),false,
+                tag->{markerCalled[0]=true;return CombatServices.markLaunchAttribution(tag,false);});
+        check(failed==null&&!markerCalled[0]&&!incomplete.hasUUID("cmiOwner")&&
+                        !incomplete.contains("cmiIff")&&!incomplete.contains("cmiPlatform")&&
+                        !incomplete.contains("cmiLaunchAttributionVersion"),
+                "failed identity accreditation writes no historical fields and clears incompatible residual metadata");
+
+        markerCalled[0]=false;
+        Actor markerRejected=CombatServices.preserveOrRecordLaunchAttribution(incomplete,new Actor(TARGET,"new-iff",SABLE_TARGET),true,
+                tag->{markerCalled[0]=true;return CombatServices.markLaunchAttribution(tag,false);});
+        check(markerRejected==null&&markerCalled[0]&&!incomplete.contains("cmiOwner")&&
+                        !incomplete.contains("cmiIff")&&!incomplete.contains("cmiPlatform")&&
+                        !incomplete.contains("cmiLaunchAttributionVersion"),
+                "a rejected launch marker is handled and the partial attribution tuple is removed");
+        Actor invalidMarker=CombatServices.preserveOrRecordLaunchAttribution(incomplete,new Actor(TARGET,"new-iff",SABLE_TARGET),true,
+                tag->{tag.putInt("cmiLaunchAttributionVersion",99);return true;});
+        check(invalidMarker==null&&!incomplete.contains("cmiOwner")&&!incomplete.contains("cmiIff")&&
+                        !incomplete.contains("cmiPlatform")&&!incomplete.contains("cmiLaunchAttributionVersion"),
+                "a nominally successful but unsupported marker cannot leave an invalid historical record");
+
+        Actor recorded=CombatServices.preserveOrRecordLaunchAttribution(incomplete,new Actor(OBSERVER,"launch-iff",PLATFORM),true,
+                tag->CombatServices.markLaunchAttribution(tag,true));
+        check(recorded!=null&&recorded.owner().equals(OBSERVER)&&recorded.platform().equals(PLATFORM)&&
+                        recorded.iff().equals("launch-iff")&&recorded.historicalLaunch()&&
+                        incomplete.getInt("cmiLaunchAttributionVersion")==1,
+                "successful one-time capture stores a complete versioned historical tuple");
+        before=incomplete.copy();markerCalled[0]=false;
+        Actor stillRecorded=CombatServices.preserveOrRecordLaunchAttribution(incomplete,new Actor(TARGET,"changed",SABLE_TARGET),false,
+                tag->{markerCalled[0]=true;return false;});
+        check(stillRecorded!=null&&stillRecorded.owner().equals(OBSERVER)&&incomplete.equals(before)&&!markerCalled[0],
+                "later platform-owner changes do not rewrite a credited launch author during flight");
+    }
+
+    private static void territoryUnknownFailsClosed() {
+        var decision=evaluate(base().relation(Relation.ENEMY).war(true)
+                .territory(new OperationalCore.Territory(false,false,false,
+                        FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE,true))
+                .protection(protection(false,false,false,false)).build());
+        check(decision.state()==OperationalState.UNKNOWN&&!decision.combatAuthorized()&&!decision.transitAuthorized(),
+                "unknown territory denies final combat and transit even when all protection indicators are permissive");
     }
 
     private static Builder intruder(FtbDiplomacyProperties.TerritorialPolicy policy) {
@@ -323,6 +424,9 @@ public final class OperationalCoreRegression {
 
     private static OperationalCore.Identity identity(UUID owner, UUID platform, boolean confirmed) {
         return new OperationalCore.Identity(owner, platform, confirmed);
+    }
+    private static OperationalCore.Identity identity(UUID owner,UUID platform,boolean confirmed,boolean historicalLaunch){
+        return new OperationalCore.Identity(owner,platform,confirmed,historicalLaunch);
     }
     private static UUID id(String value) { return UUID.fromString(value); }
     private static void check(boolean value, String message) {

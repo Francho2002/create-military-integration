@@ -54,6 +54,8 @@ public final class RadarSpearModeRegression {
         require(bridge.contains("RadarSpearMode.managed(t) && !validManaged(level, missile)"));
         require(bridge.indexOf("RadarSpearImpact.arm(t, actor") < bridge.indexOf("t.putBoolean(\"cmiManaged\", true)"));
         require(bridge.contains("RadarSpearMode.launchProfile(source, target.get().id(), target.get().projectile())"));
+        require(bridge.contains("!CombatServices.recordLaunchAttribution(t,level,actor)"));
+        require(bridge.contains("CombatServices.clearLaunchAttribution(t);") && !bridge.contains("CombatServices.markLaunchAttribution("));
         require(bridge.contains("RadarSpearAreaDamage.impact(level, missile, hit, from, to)"));
         String hook = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/mixin/missiles/RadarSpearLaunchMixin.java"));
         require(hook.contains("ordinal = 3") && hook.contains("captureLaunch(server, projectile, pos)"));

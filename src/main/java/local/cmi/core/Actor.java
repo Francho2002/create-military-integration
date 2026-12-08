@@ -11,4 +11,9 @@ public record Actor(UUID owner, String iff, UUID platform, boolean historicalLau
     public static Actor historicalLaunch(UUID owner, String iff, UUID platform) {
         return new Actor(owner, iff, platform, true);
     }
+
+    /** A launch platform is historical context, never evidence of current shared membership. */
+    public boolean hasCurrentPlatformMembership() {
+        return platform != null && !historicalLaunch;
+    }
 }

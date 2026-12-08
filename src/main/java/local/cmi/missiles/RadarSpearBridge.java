@@ -64,15 +64,20 @@ public final class RadarSpearBridge {
             return false;
         }
         String profile = RadarSpearMode.launchProfile(source, target.get().id(), target.get().projectile());
-        if (profile == null || !RadarSpearImpact.arm(t, actor, target.get().id(), missile.getUUID(), level.getGameTime(), profile)) {
-            RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=" + (profile == null ? "profile_target_mismatch" : "impact_context_arm_failed") + " target=" + target.get().id());
+        if (profile == null) {
+            RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=profile_target_mismatch target=" + target.get().id());
+            return false;
+        }
+        if(!CombatServices.recordLaunchAttribution(t,level,actor)){
+            RadarSpearDiagnostics.requested(missile,"launch_rejected","reason=launch_identity_unconfirmed target="+target.get().id());
+            return false;
+        }
+        if (!RadarSpearImpact.arm(t, actor, target.get().id(), missile.getUUID(), level.getGameTime(), profile)) {
+            CombatServices.clearLaunchAttribution(t);
+            RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=impact_context_arm_failed target=" + target.get().id());
             return false;
         }
         t.putDouble("LX", pos.getX()); t.putDouble("LY", pos.getY()); t.putDouble("LZ", pos.getZ());
-        t.putUUID("cmiOwner", actor.owner());
-        t.putString("cmiIff", actor.iff() == null ? "" : actor.iff());
-        if (actor.platform() != null) t.putUUID("cmiPlatform", actor.platform());
-        CombatServices.markLaunchAttribution(t, level, actor);
         t.putUUID("cmiTargetId", target.get().id().uuid());
         t.putString("cmiTargetKind", target.get().id().kind().name());
         t.putBoolean("cmiManaged", true);
