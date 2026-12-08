@@ -6,9 +6,7 @@ import dev.ftb.mods.ftbteams.api.TeamManager;
 import dev.ftb.mods.ftbteams.api.TeamRank;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -42,7 +40,8 @@ public final class FtbDiplomacyService {
 
     public enum ResultCode {
         OK, MANAGER_UNAVAILABLE, TEAM_CHANGED, PERMISSION_DENIED, INVALID_TARGET, INVALID_OPERATION,
-        STALE_STATE, INVALID_STORED_DATA, RATE_LIMITED, NO_CHANGE, TOO_MANY_TEAMS, CONTRADICTORY_STATE
+        STALE_STATE, INVALID_STORED_DATA, RATE_LIMITED, NO_CHANGE, TOO_MANY_TEAMS, CONTRADICTORY_STATE,
+        INVALID_SESSION, INVALID_REQUEST_ID, TIMEOUT
     }
 
     public record ExpectedState(boolean ownAlliance, boolean ownHostility,
@@ -60,27 +59,39 @@ public final class FtbDiplomacyService {
         public boolean accepted() { return result == ResultCode.OK; }
     }
 
+    /** Raw property strings are retained except for the one canonical target ID being edited. */
+    public record TargetDeclarations(Set<String> allied, Set<String> hostile) {
+        public TargetDeclarations {
+            allied = allied == null ? Set.of() : Set.copyOf(allied);
+            hostile = hostile == null ? Set.of() : Set.copyOf(hostile);
+        }
+    }
+
     public record ChangeOutcome(FtbDiplomacyPayloads.ChangeResult result,
                                 FtbDiplomacyPayloads.SnapshotResponse snapshot) {}
 
     public static FtbDiplomacyPayloads.SnapshotResponse snapshot(
             ServerPlayer player, FtbDiplomacyPayloads.SnapshotRequest request) {
-        if (player == null || request == null) return snapshotFailure(null, ResultCode.INVALID_TARGET);
+        if (player == null || request == null) return snapshotFailure(0L, 0, null, ResultCode.INVALID_TARGET);
         assertServerThread(player);
+        ResultCode requestValidation = validateRequest(request.sessionId(), request.requestId());
+        if (requestValidation != ResultCode.OK)
+            return snapshotFailure(request.sessionId(), request.requestId(), request.openedTeamId(), requestValidation);
         if (!allow(player.getUUID(), false))
-            return snapshotFailure(request.openedTeamId(), ResultCode.RATE_LIMITED);
-        return buildSnapshot(player, request.openedTeamId());
+            return snapshotFailure(request.sessionId(), request.requestId(), request.openedTeamId(), ResultCode.RATE_LIMITED);
+        return buildSnapshot(player, request.sessionId(), request.requestId(), request.openedTeamId());
     }
 
     public static ChangeOutcome change(ServerPlayer player, FtbDiplomacyPayloads.ChangeRequest request) {
         if (player == null || request == null) {
             return new ChangeOutcome(new FtbDiplomacyPayloads.ChangeResult(
-                    requestId(request), ResultCode.INVALID_TARGET, openedTeamId(request)), null);
+                    sessionId(request), requestId(request), ResultCode.INVALID_TARGET, openedTeamId(request)), null);
         }
         assertServerThread(player);
+        ResultCode requestValidation = validateRequest(request.sessionId(), request.requestId());
+        if (requestValidation != ResultCode.OK) return outcome(request, requestValidation, null);
         if (!allow(player.getUUID(), true)) {
-            return new ChangeOutcome(new FtbDiplomacyPayloads.ChangeResult(request.requestId(),
-                    ResultCode.RATE_LIMITED, request.openedTeamId()), null);
+            return outcome(request, ResultCode.RATE_LIMITED, null);
         }
 
         FTBTeamsAPI.API api = FTBTeamsAPI.api();
@@ -91,41 +102,63 @@ public final class FtbDiplomacyService {
         Collection<Team> teams = manager.getTeams();
         Set<UUID> existing = FtbDiplomacyProperties.validTeamIds(teams);
         Team own = effectiveTeam(manager, player.getUUID());
-        if (own == null || !existing.contains(own.getId()))
+        if (own == null || !existing.contains(own.getId()) || !isDiplomacyTeam(own, manager, existing))
             return outcome(request, ResultCode.TEAM_CHANGED, null);
         boolean openedTeamMatches = own.getId().equals(request.openedTeamId());
         TeamRank rank = own.getRankForPlayer(player.getUUID());
         boolean officer = rank != null && rank.isOfficerOrBetter();
         Team target = currentTeam(manager, request.targetTeamId(), existing);
-        boolean targetValid = target != null && target.isPartyTeam();
+        boolean targetValid = target != null && isDiplomacyTeam(target, manager, existing);
         ResultCode authorization = authorizeChange(true, openedTeamMatches, officer,
                 targetValid, target != null && !target.getId().equals(own.getId()), request.operation());
         if (authorization != ResultCode.OK) return outcome(request, authorization, null);
 
-        TeamState ownState = strictDeclarations(own, existing);
-        TeamState targetState = strictDeclarations(target, existing);
-        if (!ownState.valid() || !targetState.valid())
-            return outcome(request, ResultCode.INVALID_STORED_DATA, buildSnapshot(player, own.getId()));
+        TeamState ownState = readTeamState(own, existing);
+        TeamState targetState = readTeamState(target, existing);
 
         ExpectedState expected = new ExpectedState(
-                ownState.declarations().allied().contains(target.getId()),
-                ownState.declarations().hostile().contains(target.getId()),
-                targetState.declarations().allied().contains(own.getId()),
-                targetState.declarations().hostile().contains(own.getId()));
-        ChangePlan plan = planChange(ownState.declarations(), target.getId(), request.operation(),
+                ownState.effective().allied().contains(target.getId()),
+                ownState.effective().hostile().contains(target.getId()),
+                targetState.effective().allied().contains(own.getId()),
+                targetState.effective().hostile().contains(own.getId()));
+        ChangePlan plan = planChange(new Declarations(ownState.effective().allied(), ownState.effective().hostile()), target.getId(), request.operation(),
                 expected, new ExpectedState(request.expectedOwnAlliance(), request.expectedOwnHostility(),
                         request.expectedTargetAlliance(), request.expectedTargetHostility()));
-        if (!plan.accepted()) return outcome(request, plan.result(), buildSnapshot(player, own.getId()));
+        if (!plan.accepted()) return outcome(request, plan.result(),
+                buildSnapshot(player, request.sessionId(), request.requestId(), own.getId()));
 
-        // Only this one target UUID is changed. All other validated declarations are preserved verbatim.
-        Set<String> alliedValues = canonicalStrings(plan.declarations().allied());
-        Set<String> hostileValues = canonicalStrings(plan.declarations().hostile());
-        own.setProperty(FtbDiplomacyProperties.ALLIED_TEAMS, alliedValues);
-        own.setProperty(FtbDiplomacyProperties.HOSTILE_TEAMS, hostileValues);
-        own.syncOnePropertyToTeam(FtbDiplomacyProperties.ALLIED_TEAMS, alliedValues);
-        own.syncOnePropertyToTeam(FtbDiplomacyProperties.HOSTILE_TEAMS, hostileValues);
+        // Preserve obsolete/malformed raw values for every other relation while replacing this target only.
+        TargetDeclarations updated = updateTargetDeclarations(ownState.rawAllied(), ownState.rawHostile(),
+                target.getId(), plan.declarations());
+        own.setProperty(FtbDiplomacyProperties.ALLIED_TEAMS, updated.allied());
+        own.setProperty(FtbDiplomacyProperties.HOSTILE_TEAMS, updated.hostile());
+        own.syncOnePropertyToTeam(FtbDiplomacyProperties.ALLIED_TEAMS, updated.allied());
+        own.syncOnePropertyToTeam(FtbDiplomacyProperties.HOSTILE_TEAMS, updated.hostile());
 
-        return outcome(request, ResultCode.OK, buildSnapshot(player, own.getId()));
+        return outcome(request, ResultCode.OK,
+                buildSnapshot(player, request.sessionId(), request.requestId(), own.getId()));
+    }
+
+    static ResultCode validateRequest(long sessionId, int requestId) {
+        if (sessionId <= 0L) return ResultCode.INVALID_SESSION;
+        if (requestId <= 0 || requestId > FtbDiplomacyPayloads.MAX_REQUEST_ID)
+            return ResultCode.INVALID_REQUEST_ID;
+        return ResultCode.OK;
+    }
+
+    /** Target-scoped persistence helper; unrelated raw entries, even stale ones, are retained unchanged. */
+    static TargetDeclarations updateTargetDeclarations(Collection<String> rawAllied, Collection<String> rawHostile,
+                                                       UUID targetId, Declarations planned) {
+        if (targetId == null || planned == null) return new TargetDeclarations(rawAllied == null ? Set.of() : Set.copyOf(rawAllied),
+                rawHostile == null ? Set.of() : Set.copyOf(rawHostile));
+        String target = targetId.toString();
+        Set<String> allied = new LinkedHashSet<>(rawAllied == null ? Set.of() : rawAllied);
+        Set<String> hostile = new LinkedHashSet<>(rawHostile == null ? Set.of() : rawHostile);
+        allied.remove(target);
+        hostile.remove(target);
+        if (planned.allied().contains(targetId)) allied.add(target);
+        if (planned.hostile().contains(targetId)) hostile.add(target);
+        return new TargetDeclarations(allied, hostile);
     }
 
     /** Shared server-side authorization gate used by the network service and deterministic regression suite. */
@@ -185,48 +218,47 @@ public final class FtbDiplomacyService {
         return new ChangePlan(ResultCode.OK, new Declarations(allies, hostiles));
     }
 
-    private static FtbDiplomacyPayloads.SnapshotResponse buildSnapshot(ServerPlayer player, UUID openedTeamId) {
+    private static FtbDiplomacyPayloads.SnapshotResponse buildSnapshot(ServerPlayer player, long sessionId,
+                                                                      int requestId, UUID openedTeamId) {
         if (player == null || openedTeamId == null)
-            return snapshotFailure(openedTeamId, ResultCode.INVALID_TARGET);
+            return snapshotFailure(sessionId, requestId, openedTeamId, ResultCode.INVALID_TARGET);
         FTBTeamsAPI.API api = FTBTeamsAPI.api();
         if (api == null || !api.isManagerLoaded() || api.getManager() == null)
-            return snapshotFailure(openedTeamId, ResultCode.MANAGER_UNAVAILABLE);
+            return snapshotFailure(sessionId, requestId, openedTeamId, ResultCode.MANAGER_UNAVAILABLE);
 
         TeamManager manager = api.getManager();
         Collection<Team> allTeams = manager.getTeams();
         Set<UUID> existing = FtbDiplomacyProperties.validTeamIds(allTeams);
         Team own = effectiveTeam(manager, player.getUUID());
-        if (own == null || !existing.contains(own.getId()))
-            return snapshotFailure(openedTeamId, ResultCode.TEAM_CHANGED);
+        if (own == null || !existing.contains(own.getId()) || !isDiplomacyTeam(own, manager, existing))
+            return snapshotFailure(sessionId, requestId, openedTeamId, ResultCode.TEAM_CHANGED);
         if (!own.getId().equals(openedTeamId))
-            return snapshotFailure(openedTeamId, ResultCode.TEAM_CHANGED);
+            return snapshotFailure(sessionId, requestId, openedTeamId, ResultCode.TEAM_CHANGED);
 
-        TeamState ownState = strictDeclarations(own, existing);
-        if (!ownState.valid()) return snapshotFailure(openedTeamId, ResultCode.INVALID_STORED_DATA);
+        TeamState ownState = readTeamState(own, existing);
         TeamRank rank = own.getRankForPlayer(player.getUUID());
         boolean canEdit = rank != null && rank.isOfficerOrBetter();
 
         List<Team> visibleTeams = allTeams.stream()
-                .filter(team -> team != null && team.isValid() && team.isPartyTeam() &&
-                        team.getId() != null && !team.getId().equals(own.getId()))
+                .filter(team -> isDiplomacyTeam(team, manager, existing) && !team.getId().equals(own.getId()))
                 .sorted(Comparator.comparing(team -> plainName(team.getName().getString()), String.CASE_INSENSITIVE_ORDER))
                 .toList();
         if (visibleTeams.size() > MAX_VISIBLE_TEAMS)
-            return snapshotFailure(openedTeamId, ResultCode.TOO_MANY_TEAMS);
+            return snapshotFailure(sessionId, requestId, openedTeamId, ResultCode.TOO_MANY_TEAMS);
 
         List<FtbDiplomacyPayloads.TeamEntry> entries = new ArrayList<>(visibleTeams.size());
         for (Team candidate : visibleTeams) {
             Team target = currentTeam(manager, candidate.getId(), existing);
-            if (target == null || !target.isPartyTeam()) continue;
-            TeamState targetState = strictDeclarations(target, existing);
-            if (!targetState.valid()) return snapshotFailure(openedTeamId, ResultCode.INVALID_STORED_DATA);
-            Declarations ours = ownState.declarations();
-            Declarations theirs = targetState.declarations();
+            if (!isDiplomacyTeam(target, manager, existing)) continue;
+            TeamState targetState = readTeamState(target, existing);
+            FtbDiplomacyProperties.Declarations ours = ownState.effective();
+            FtbDiplomacyProperties.Declarations theirs = targetState.effective();
             boolean ownAlliance = ours.allied().contains(target.getId());
             boolean ownHostility = ours.hostile().contains(target.getId());
             boolean targetAlliance = theirs.allied().contains(own.getId());
             boolean targetHostility = theirs.hostile().contains(own.getId());
-            boolean contradictory = (ownAlliance && ownHostility) || (targetAlliance && targetHostility) ||
+            boolean contradictory = ours.contradictory().contains(target.getId()) ||
+                    theirs.contradictory().contains(own.getId()) ||
                     ((ownAlliance || targetAlliance) && (ownHostility || targetHostility));
             UUID targetOwner = target.getOwner();
             Relation relation = targetOwner == null ? Relation.UNKNOWN :
@@ -234,8 +266,39 @@ public final class FtbDiplomacyService {
             entries.add(new FtbDiplomacyPayloads.TeamEntry(target.getId(), plainName(target.getName().getString()),
                     relation, ownAlliance, ownHostility, targetAlliance, targetHostility, contradictory));
         }
-        return new FtbDiplomacyPayloads.SnapshotResponse(openedTeamId, ResultCode.OK, canEdit,
+        return new FtbDiplomacyPayloads.SnapshotResponse(sessionId, requestId, openedTeamId, ResultCode.OK, canEdit,
                 plainName(own.getName().getString()), entries);
+    }
+
+    private static TeamState readTeamState(Team team, Set<UUID> existing) {
+        Set<String> rawAllied = team.getProperty(FtbDiplomacyProperties.ALLIED_TEAMS);
+        Set<String> rawHostile = team.getProperty(FtbDiplomacyProperties.HOSTILE_TEAMS);
+        Set<String> safeAllied = rawAllied == null ? Set.of() : Set.copyOf(rawAllied);
+        Set<String> safeHostile = rawHostile == null ? Set.of() : Set.copyOf(rawHostile);
+        FtbDiplomacyProperties.Declarations effective = FtbDiplomacyProperties.normalize(
+                safeAllied, safeHostile, team.getId(), existing);
+        return new TeamState(effective, safeAllied, safeHostile);
+    }
+
+    /** Teams shown and accepted as targets use one effective-player-faction predicate. */
+    static boolean isDiplomacyTeam(Team team, TeamManager manager, Set<UUID> existing) {
+        if (team == null || manager == null || team.getId() == null || existing == null) return false;
+        boolean valid = team.isValid() && existing.contains(team.getId());
+        boolean serverTeam = team.isServerTeam();
+        boolean partyTeam = team.isPartyTeam();
+        boolean playerTeam = team.isPlayerTeam();
+        if (!valid || serverTeam) return false;
+        if (partyTeam) return diplomacyTeamCandidate(true, false, true, playerTeam, false);
+        if (!playerTeam || team.getOwner() == null) return false;
+        Team effective = effectiveTeam(manager, team.getOwner());
+        boolean ownerUsesThisTeam = effective != null && team.getId().equals(effective.getId());
+        return diplomacyTeamCandidate(valid, serverTeam, partyTeam, playerTeam, ownerUsesThisTeam);
+    }
+
+    static boolean diplomacyTeamCandidate(boolean valid, boolean serverTeam, boolean partyTeam,
+                                          boolean playerTeam, boolean ownerUsesThisTeam) {
+        if (!valid || serverTeam) return false;
+        return partyTeam || (playerTeam && ownerUsesThisTeam);
     }
 
     private static Team effectiveTeam(TeamManager manager, UUID playerId) {
@@ -250,33 +313,6 @@ public final class FtbDiplomacyService {
         if (current == null || current.isEmpty()) return null;
         Team team = current.get();
         return team.isValid() && id.equals(team.getId()) ? team : null;
-    }
-
-    private static TeamState strictDeclarations(Team team, Set<UUID> existing) {
-        if (team == null || team.getId() == null || existing == null || !existing.contains(team.getId()))
-            return new TeamState(false, new Declarations(Set.of(), Set.of()));
-        Set<String> rawAllies = team.getProperty(FtbDiplomacyProperties.ALLIED_TEAMS);
-        Set<String> rawHostiles = team.getProperty(FtbDiplomacyProperties.HOSTILE_TEAMS);
-        if (rawAllies == null || rawHostiles == null) return new TeamState(false, new Declarations(Set.of(), Set.of()));
-        Set<UUID> allies = parseStrict(rawAllies, team.getId(), existing);
-        Set<UUID> hostiles = parseStrict(rawHostiles, team.getId(), existing);
-        if (allies == null || hostiles == null) return new TeamState(false, new Declarations(Set.of(), Set.of()));
-        return new TeamState(true, new Declarations(allies, hostiles));
-    }
-
-    private static Set<UUID> parseStrict(Collection<String> raw, UUID ownId, Set<UUID> existing) {
-        Set<UUID> parsed = new HashSet<>();
-        for (String value : raw) {
-            UUID id = FtbDiplomacyProperties.parseCanonicalUuid(value);
-            if (id == null || id.equals(ownId) || !existing.contains(id) || !parsed.add(id)) return null;
-        }
-        return Set.copyOf(parsed);
-    }
-
-    private static Set<String> canonicalStrings(Set<UUID> ids) {
-        Set<String> sorted = new LinkedHashSet<>();
-        ids.stream().map(UUID::toString).sorted().forEach(sorted::add);
-        return Collections.unmodifiableSet(sorted);
     }
 
     private static String plainName(String input) {
@@ -313,22 +349,28 @@ public final class FtbDiplomacyService {
 
     private static ChangeOutcome outcome(FtbDiplomacyPayloads.ChangeRequest request, ResultCode result,
                                          FtbDiplomacyPayloads.SnapshotResponse snapshot) {
-        return new ChangeOutcome(new FtbDiplomacyPayloads.ChangeResult(request.requestId(), result,
-                request.openedTeamId()), snapshot);
+        return new ChangeOutcome(new FtbDiplomacyPayloads.ChangeResult(request.sessionId(), request.requestId(),
+                result, request.openedTeamId()), snapshot);
     }
 
-    private static FtbDiplomacyPayloads.SnapshotResponse snapshotFailure(UUID openedTeam, ResultCode result) {
-        return new FtbDiplomacyPayloads.SnapshotResponse(openedTeam, result, false, "", List.of());
+    private static FtbDiplomacyPayloads.SnapshotResponse snapshotFailure(long sessionId, int requestId,
+                                                                         UUID openedTeam, ResultCode result) {
+        return new FtbDiplomacyPayloads.SnapshotResponse(sessionId, requestId, openedTeam, result, false, "", List.of());
     }
 
     private static int requestId(FtbDiplomacyPayloads.ChangeRequest request) {
-        return request == null ? 0 : Math.max(0, Math.min(1_000_000, request.requestId()));
+        return request == null ? 0 : request.requestId();
+    }
+
+    private static long sessionId(FtbDiplomacyPayloads.ChangeRequest request) {
+        return request == null ? 0L : request.sessionId();
     }
 
     private static UUID openedTeamId(FtbDiplomacyPayloads.ChangeRequest request) {
         return request == null ? null : request.openedTeamId();
     }
 
-    private record TeamState(boolean valid, Declarations declarations) {}
+    private record TeamState(FtbDiplomacyProperties.Declarations effective,
+                             Set<String> rawAllied, Set<String> rawHostile) {}
     private static final class RateWindow { private long lastSnapshot; private long lastChange; }
 }

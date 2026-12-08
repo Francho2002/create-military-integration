@@ -5,12 +5,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
-/** Common registration for client-to-server requests. Clientbound handlers are registered client-side only. */
+/** Common registration of both payload directions without a link to client or GUI classes. */
 public final class FtbDiplomacyNetwork {
     private FtbDiplomacyNetwork() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");
         registrar.playToServer(FtbDiplomacyPayloads.SnapshotRequest.TYPE,
                 FtbDiplomacyPayloads.SnapshotRequest.CODEC, (payload, context) ->
                         context.enqueueWork(() -> {
@@ -25,5 +25,11 @@ public final class FtbDiplomacyNetwork {
                             context.reply(outcome.result());
                             if (outcome.snapshot() != null) context.reply(outcome.snapshot());
                         }));
+        registrar.playToClient(FtbDiplomacyPayloads.SnapshotResponse.TYPE,
+                FtbDiplomacyPayloads.SnapshotResponse.CODEC, (payload, context) ->
+                        context.enqueueWork(() -> FtbDiplomacyClientDispatch.dispatch(payload)));
+        registrar.playToClient(FtbDiplomacyPayloads.ChangeResult.TYPE,
+                FtbDiplomacyPayloads.ChangeResult.CODEC, (payload, context) ->
+                        context.enqueueWork(() -> FtbDiplomacyClientDispatch.dispatch(payload)));
     }
 }

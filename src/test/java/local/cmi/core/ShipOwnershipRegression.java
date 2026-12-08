@@ -10,14 +10,8 @@ public final class ShipOwnershipRegression {
 
     public static void main(String[] args) throws Exception {
         UUID ownerX=UUID.randomUUID(), shooter=UUID.randomUUID();
-        CmiData data=new CmiData();
-
-        data.hostile(shooter,ownerX,true);
-        check(data.enemy(shooter,ownerX),"hostile UUID true");
-        check(ShipOwnership.ownerRelation(shooter,ownerX,false,data.enemy(shooter,ownerX))==Relation.ENEMY,"hostile owned target is enemy");
-        data.hostile(shooter,ownerX,false);
-        check(!data.enemy(shooter,ownerX),"hostile UUID false");
-        check(ShipOwnership.ownerRelation(shooter,ownerX,false,data.enemy(shooter,ownerX))==Relation.NEUTRAL,"non-hostile owned target is neutral");
+        check(ShipOwnership.ownerRelation(shooter,ownerX,false,true)==Relation.ENEMY,"legacy policy helper still maps its explicit input to ENEMY");
+        check(ShipOwnership.ownerRelation(shooter,ownerX,false,false)==Relation.NEUTRAL,"legacy policy helper still maps absent hostility input to NEUTRAL");
 
         check(ShipOwnership.ownerRelation(shooter,null,false,true)==Relation.UNKNOWN,"unowned target remains unknown despite hostility flag");
         check(ShipOwnership.ownerRelation(null,ownerX,false,true)==Relation.UNKNOWN,"missing shooter owner remains unknown");

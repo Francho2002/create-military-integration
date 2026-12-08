@@ -17,10 +17,8 @@ public final class CmiData extends SavedData {
     public Actor claim(BlockPos pos) { return claims.get(pos.asLong()); }
     public Map<Long, Actor> claims() { return Map.copyOf(claims); }
     public boolean hot(UUID id) { return hotShips.contains(id); }
-    public boolean enemy(UUID a, UUID b) { return a != null && b != null && enemies.contains(a + ":" + b); }
     public void claim(BlockPos pos, Actor actor) { claims.put(pos.asLong(), actor); setDirty(); }
     public void hot(UUID id, boolean value) { if(value) hotShips.add(id); else hotShips.remove(id); setDirty(); }
-    public void hostile(UUID a, UUID b, boolean value) { if(value) enemies.add(a+":"+b); else enemies.remove(a+":"+b); setDirty(); }
     private static CompoundTag actor(Actor a) { var t=new CompoundTag(); if(a.owner()!=null)t.putUUID("owner",a.owner()); t.putString("iff",a.iff()==null?"":a.iff()); if(a.platform()!=null)t.putUUID("platform",a.platform()); return t; }
     private static Actor actor(CompoundTag t) { return new Actor(t.hasUUID("owner")?t.getUUID("owner"):null,t.getString("iff"),t.hasUUID("platform")?t.getUUID("platform"):null); }
     public static CmiData load(CompoundTag tag, HolderLookup.Provider provider) {

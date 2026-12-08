@@ -20,6 +20,10 @@ public final class FtbDiplomacyProperties {
 
     private FtbDiplomacyProperties() {}
 
+    public enum ReferenceKind { CURRENT, DELETED, MALFORMED, SELF }
+
+    public record TeamReference(String rawValue, UUID teamId, ReferenceKind kind) {}
+
     private static StringSetProperty property(String path) {
         StringSetProperty property = new StringSetProperty(
                 ResourceLocation.fromNamespaceAndPath("create_military_integration", path), Set::of);
@@ -54,6 +58,16 @@ public final class FtbDiplomacyProperties {
         Set<UUID> contradictory = new LinkedHashSet<>(validAllies);
         contradictory.retainAll(validHostiles);
         return new Declarations(validAllies, validHostiles, contradictory);
+    }
+
+    /** Classifies a stored value without changing or deleting it. Only CURRENT references grant authority. */
+    public static TeamReference classifyReference(String raw, UUID ownTeam, Set<UUID> existingTeams) {
+        UUID parsed = parseCanonicalUuid(raw);
+        if (parsed == null) return new TeamReference(raw, null, ReferenceKind.MALFORMED);
+        if (parsed.equals(ownTeam)) return new TeamReference(raw, parsed, ReferenceKind.SELF);
+        if (existingTeams == null || !existingTeams.contains(parsed))
+            return new TeamReference(raw, parsed, ReferenceKind.DELETED);
+        return new TeamReference(raw, parsed, ReferenceKind.CURRENT);
     }
 
     /** Reads through the FTB Team API; malformed/stale IDs are ignored without rewriting stored data. */
@@ -109,9 +123,8 @@ public final class FtbDiplomacyProperties {
         Set<UUID> result = new LinkedHashSet<>();
         if (raw == null) return Set.of();
         for (String value : raw) {
-            UUID id = parseCanonicalUuid(value);
-            if (id == null || id.equals(ownTeam) || !existingTeams.contains(id)) continue;
-            result.add(id);
+            TeamReference reference = classifyReference(value, ownTeam, existingTeams);
+            if (reference.kind() == ReferenceKind.CURRENT) result.add(reference.teamId());
         }
         return Set.copyOf(result);
     }

@@ -8,9 +8,10 @@ import local.cmi.core.Relation;
 import local.cmi.diplomacy.FtbDiplomacyService;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-/** Bounded, single-operation CMI diplomacy payloads. UUIDs are protocol identifiers and are never rendered. */
+/** Bounded, request-correlated diplomacy payloads containing only common/server-safe types. */
 public final class FtbDiplomacyPayloads {
     public static final int MAX_TEAMS = FtbDiplomacyService.MAX_VISIBLE_TEAMS;
     public static final int MAX_NAME_CHARS = 64;
@@ -18,15 +19,26 @@ public final class FtbDiplomacyPayloads {
 
     private FtbDiplomacyPayloads() {}
 
-    public record SnapshotRequest(UUID openedTeamId) implements CustomPacketPayload {
+    public record SnapshotRequest(long sessionId, UUID openedTeamId, int requestId, boolean initialOpen)
+            implements CustomPacketPayload {
         public static final Type<SnapshotRequest> TYPE = typedType("snapshot_request");
         public static final StreamCodec<RegistryFriendlyByteBuf, SnapshotRequest> CODEC = StreamCodec.of(
-                (buf, value) -> buf.writeUUID(value.openedTeamId()), buf -> new SnapshotRequest(buf.readUUID()));
+                (buf, value) -> value.write(buf), SnapshotRequest::read);
         public SnapshotRequest { Objects.requireNonNull(openedTeamId); }
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeLong(sessionId);
+            buf.writeUUID(openedTeamId);
+            buf.writeVarInt(requestId);
+            buf.writeBoolean(initialOpen);
+        }
+        private static SnapshotRequest read(RegistryFriendlyByteBuf buf) {
+            return new SnapshotRequest(buf.readLong(), buf.readUUID(), buf.readVarInt(), buf.readBoolean());
+        }
     }
 
-    public record ChangeRequest(UUID openedTeamId, UUID targetTeamId, FtbDiplomacyService.Operation operation,
+    public record ChangeRequest(long sessionId, UUID openedTeamId, UUID targetTeamId,
+                                FtbDiplomacyService.Operation operation,
                                 boolean expectedOwnAlliance, boolean expectedOwnHostility,
                                 boolean expectedTargetAlliance, boolean expectedTargetHostility,
                                 int requestId) implements CustomPacketPayload {
@@ -39,6 +51,7 @@ public final class FtbDiplomacyPayloads {
         }
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
         private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeLong(sessionId);
             buf.writeUUID(openedTeamId);
             buf.writeUUID(targetTeamId);
             buf.writeVarInt(operation == null ? -1 : operation.wireId());
@@ -49,6 +62,7 @@ public final class FtbDiplomacyPayloads {
             buf.writeVarInt(requestId);
         }
         private static ChangeRequest read(RegistryFriendlyByteBuf buf) {
+            long session = buf.readLong();
             UUID opened = buf.readUUID();
             UUID target = buf.readUUID();
             FtbDiplomacyService.Operation operation = FtbDiplomacyService.Operation.fromWire(buf.readVarInt());
@@ -57,8 +71,7 @@ public final class FtbDiplomacyPayloads {
             boolean targetAlliance = buf.readBoolean();
             boolean targetHostility = buf.readBoolean();
             int requestId = buf.readVarInt();
-            if (requestId < 0 || requestId > MAX_REQUEST_ID) requestId = 0;
-            return new ChangeRequest(opened, target, operation, ownAlliance, ownHostility,
+            return new ChangeRequest(session, opened, target, operation, ownAlliance, ownHostility,
                     targetAlliance, targetHostility, requestId);
         }
     }
@@ -75,9 +88,9 @@ public final class FtbDiplomacyPayloads {
         }
     }
 
-    public record SnapshotResponse(UUID openedTeamId, FtbDiplomacyService.ResultCode result,
-                                   boolean canEdit, String ownTeamName, List<TeamEntry> teams)
-            implements CustomPacketPayload {
+    public record SnapshotResponse(long sessionId, int requestId, UUID openedTeamId,
+                                   FtbDiplomacyService.ResultCode result, boolean canEdit,
+                                   String ownTeamName, List<TeamEntry> teams) implements CustomPacketPayload {
         public static final Type<SnapshotResponse> TYPE = typedType("snapshot_response");
         public static final StreamCodec<RegistryFriendlyByteBuf, SnapshotResponse> CODEC = StreamCodec.of(
                 (buf, value) -> value.write(buf), SnapshotResponse::read);
@@ -90,6 +103,8 @@ public final class FtbDiplomacyPayloads {
         }
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
         private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeLong(sessionId);
+            buf.writeVarInt(requestId);
             buf.writeBoolean(openedTeamId != null);
             if (openedTeamId != null) buf.writeUUID(openedTeamId);
             buf.writeVarInt(result.ordinal());
@@ -108,6 +123,8 @@ public final class FtbDiplomacyPayloads {
             }
         }
         private static SnapshotResponse read(RegistryFriendlyByteBuf buf) {
+            long session = buf.readLong();
+            int requestId = buf.readVarInt();
             UUID openedTeam = buf.readBoolean() ? buf.readUUID() : null;
             FtbDiplomacyService.ResultCode result = enumAt(FtbDiplomacyService.ResultCode.values(), buf.readVarInt());
             boolean canEdit = buf.readBoolean();
@@ -122,34 +139,36 @@ public final class FtbDiplomacyPayloads {
                 teams.add(new TeamEntry(teamId, name, relation, buf.readBoolean(), buf.readBoolean(),
                         buf.readBoolean(), buf.readBoolean(), buf.readBoolean()));
             }
-            return new SnapshotResponse(openedTeam, result, canEdit, ownName, teams);
+            return new SnapshotResponse(session, requestId, openedTeam, result, canEdit, ownName, teams);
         }
     }
 
-    public record ChangeResult(int requestId, FtbDiplomacyService.ResultCode result, UUID openedTeamId)
-            implements CustomPacketPayload {
+    public record ChangeResult(long sessionId, int requestId, FtbDiplomacyService.ResultCode result,
+                              UUID openedTeamId) implements CustomPacketPayload {
         public static final Type<ChangeResult> TYPE = typedType("change_result");
         public static final StreamCodec<RegistryFriendlyByteBuf, ChangeResult> CODEC = StreamCodec.of(
                 (buf, value) -> value.write(buf), ChangeResult::read);
         public ChangeResult { Objects.requireNonNull(result); }
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
         private void write(RegistryFriendlyByteBuf buf) {
-            buf.writeVarInt(Math.max(0, Math.min(MAX_REQUEST_ID, requestId)));
+            buf.writeLong(sessionId);
+            buf.writeVarInt(requestId);
             buf.writeVarInt(result.ordinal());
             buf.writeBoolean(openedTeamId != null);
             if (openedTeamId != null) buf.writeUUID(openedTeamId);
         }
         private static ChangeResult read(RegistryFriendlyByteBuf buf) {
+            long session = buf.readLong();
             int requestId = buf.readVarInt();
             FtbDiplomacyService.ResultCode result = enumAt(FtbDiplomacyService.ResultCode.values(), buf.readVarInt());
             UUID openedTeam = buf.readBoolean() ? buf.readUUID() : null;
-            if (requestId < 0 || requestId > MAX_REQUEST_ID) requestId = 0;
-            return new ChangeResult(requestId, result, openedTeam);
+            return new ChangeResult(session, requestId, result, openedTeam);
         }
     }
 
     private static <T extends CustomPacketPayload> CustomPacketPayload.Type<T> typedType(String path) {
-        return CustomPacketPayload.createType("create_military_integration:diplomacy/" + path);
+        return new CustomPacketPayload.Type<>(
+                ResourceLocation.fromNamespaceAndPath("create_military_integration", "diplomacy/" + path));
     }
 
     private static <T> T enumAt(T[] values, int index) {

@@ -25,12 +25,13 @@ Los blancos desconocidos y neutrales se rechazan. Una relación hostil explícit
 Comandos de administración (`permission level 2`, requieren jugador):
 
 - `/cmi claim x y z`: registra propietario de una montura/computadora/bloque terrestre. Los subniveles Sable usan la propiedad confirmada de Sable Cleanup y no aceptan asignaciones de CMI.
-- `/cmi hostile <jugador> <true|false>`: relación dirigida desde el operador a ese jugador. No convierte a todos los jugadores fuera del equipo en enemigos.
 - `/cmi heat <UUID-Sable> <true|false>`: firma térmica explícita. No se presume que cualquier aeronave sea caliente.
 - `/cmi interceptor x y z <true|false>`: modo interceptor en una montura lanzadora o buscador IR Neo. El coordinador copia el modo al buscador; su NBT debe conservarse al cargar la munición.
 - `/cmi managed x y z <true|false>`: opta un bloque lanzador al puente Radar Spear; requiere su contrato nativo de coordenadas.
 
 No se alteran globalmente las unidades CIWS hostiles de Warium. La automatización de Radars necesita la autorización y el corredor verificados por CMI. Las misiones de coordenadas sin blanco identificado se rechazan.
+
+Las relaciones entre facciones se consultan y administran desde **Diplomacia** dentro de la pantalla original de FTB Teams. Las alianzas solo se confirman cuando son recíprocas; la hostilidad es dirigida y ya no se configura mediante comandos CMI.
 
 ## Dependencias
 

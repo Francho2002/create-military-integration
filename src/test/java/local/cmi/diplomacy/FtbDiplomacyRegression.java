@@ -82,14 +82,28 @@ public final class FtbDiplomacyRegression {
 
         String targetText = targetTeam.toString();
         String selfText = observerTeam.toString();
+        String deletedText = id("dddddddd-dddd-4ddd-8ddd-dddddddddddd").toString();
+        check(FtbDiplomacyProperties.classifyReference(targetText, observerTeam, existing).kind() ==
+                        FtbDiplomacyProperties.ReferenceKind.CURRENT,
+                "canonical UUID for a current team is classified as active");
+        check(FtbDiplomacyProperties.classifyReference(deletedText, observerTeam, existing).kind() ==
+                        FtbDiplomacyProperties.ReferenceKind.DELETED,
+                "canonical UUID for a deleted team is classified without deleting its stored value");
+        check(FtbDiplomacyProperties.classifyReference("not-a-uuid", observerTeam, existing).kind() ==
+                        FtbDiplomacyProperties.ReferenceKind.MALFORMED,
+                "malformed UUID is distinguished from a deleted team");
+        check(FtbDiplomacyProperties.classifyReference(selfText, observerTeam, existing).kind() ==
+                        FtbDiplomacyProperties.ReferenceKind.SELF,
+                "self-team references are rejected as authority");
         var normalized = FtbDiplomacyProperties.normalize(
-                Arrays.asList(targetText, targetText, selfText, targetText.toUpperCase(), "not-a-uuid",
-                        id("dddddddd-dddd-4ddd-8ddd-dddddddddddd").toString()),
+                Arrays.asList(targetText, targetText, selfText, targetText.toUpperCase(), "not-a-uuid", deletedText),
                 List.of(targetText), observerTeam, existing);
         check(normalized.allied().equals(Set.of(targetTeam)) && normalized.allied().size() == 1,
                 "UUID validation rejects malformed, uppercase noncanonical, self, stale, and duplicate references");
         check(normalized.contradictory().equals(Set.of(targetTeam)),
                 "normalization detects a team declared in both alliance and hostility properties");
+        check(normalized.allied().contains(targetTeam) && normalized.allied().size() == 1,
+                "stale and malformed references do not suppress a separate valid alliance");
         var persistedValues = FtbDiplomacyProperties.canonicalValues(normalized);
         check(persistedValues.allied().isEmpty() && persistedValues.hostile().isEmpty(),
                 "FTB writes omit contradictory declarations instead of persisting ambiguous values");
