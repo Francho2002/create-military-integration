@@ -6,6 +6,7 @@ import java.util.Deque;
 import local.cmi.core.Actor;
 import local.cmi.core.CombatServices;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -42,18 +43,31 @@ public final class FtbTerritoryExplosionContext {
             var tag = source.getPersistentData();
             if (!tag.contains("cmiManagedShot", Tag.TAG_BYTE) || !tag.getBoolean("cmiManagedShot") ||
                     !tag.hasUUID("cmiOwner")) return null;
-            Actor stored = CombatServices.actor(level, source);
-            if (stored == null || stored.owner() == null || !stored.owner().equals(tag.getUUID("cmiOwner"))) return null;
-
-            // When the projectile exposes its native shooter, it must agree with the CMI launch record.
+            Actor nativeOwner = null;
+            boolean nativeIdentityConfirmed = false;
             if (source instanceof Projectile projectile && projectile.getOwner() != null) {
-                Actor nativeOwner = CombatServices.actor(level, projectile.getOwner());
-                if (nativeOwner == null || nativeOwner.owner() == null || !stored.owner().equals(nativeOwner.owner())) return null;
+                nativeOwner = CombatServices.actor(level, projectile.getOwner());
+                nativeIdentityConfirmed = CombatServices.identityConfirmed(level, nativeOwner);
             }
-            return stored;
+            return selectAccreditedAuthor(tag, nativeOwner, nativeIdentityConfirmed);
         } catch (RuntimeException unavailable) {
             return null;
         }
+    }
+
+    /** Production author-selection contract: complete historical provenance wins; otherwise require a confirmed native owner. */
+    static Actor selectAccreditedAuthor(CompoundTag tag, Actor nativeOwner, boolean nativeIdentityConfirmed) {
+        if (tag == null || !tag.contains("cmiManagedShot", Tag.TAG_BYTE) || !tag.getBoolean("cmiManagedShot") ||
+                !tag.hasUUID("cmiOwner")) return null;
+        Actor historical = CombatServices.projectileAuthor(tag);
+        if (historical != null) {
+            if (!historical.owner().equals(tag.getUUID("cmiOwner"))) return null;
+            if (nativeOwner != null && (nativeOwner.owner() == null ||
+                    !historical.owner().equals(nativeOwner.owner()))) return null;
+            return historical;
+        }
+        return nativeIdentityConfirmed && nativeOwner != null && nativeOwner.owner() != null &&
+                nativeOwner.owner().equals(tag.getUUID("cmiOwner")) ? nativeOwner : null;
     }
 
     static void runScoped(Level level, Explosion explosion, Actor actor, boolean accredited, Runnable action) {
@@ -71,9 +85,9 @@ public final class FtbTerritoryExplosionContext {
     }
 
     static boolean permitsChunk(TerritoryDecision decision) {
-        return decision != null && decision.accredited() && decision.dimensionMatches() &&
-                decision.physicalPositionValid() && FtbTerritoryAdapter.allowsWarException(
-                        decision.territory(), decision.attackerOwner()) && decision.reciprocalWar();
+        return decision != null && FtbTerritoryAdapter.allowsStructuralWarDamage(decision.territory(),
+                decision.attackerOwner(), decision.accredited(), decision.dimensionMatches(),
+                decision.physicalPositionValid(), decision.reciprocalWar());
     }
 
     static boolean hasActiveScope() {

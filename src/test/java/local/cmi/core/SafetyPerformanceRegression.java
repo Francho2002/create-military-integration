@@ -29,7 +29,9 @@ public final class SafetyPerformanceRegression {
         deterministicBudgets();
         trajectoryInputValidation();
         currentOperationalEvidence();
+        territorialTransitAndStructuralPolicy();
         warningAndNativeIff();
+        warningStorageBound();
         System.out.println("Safety/performance regression passed: " + assertions + " deterministic assertions");
     }
 
@@ -93,8 +95,20 @@ public final class SafetyPerformanceRegression {
         check(!nextOperation.isUnclaimed(chunk, () -> { claimReads.incrementAndGet(); return false; }) &&
                         claimReads.get() == 2 && nextOperation.territoryReads() == 1,
                 "a new operation rereads current territory instead of retaining authority");
+        AtomicInteger transitReads = new AtomicInteger();
+        ChunkPos transitChunk = new ChunkPos(5, -4);
+        check(operation.isTransitUnprotected(transitChunk, () -> { transitReads.incrementAndGet(); return true; }) &&
+                        operation.isTransitUnprotected(new ChunkPos(5, -4), () -> {
+                            transitReads.incrementAndGet(); return false;
+                        }) && transitReads.get() == 1,
+                "same-chunk territorial and native protection reads are reused within one corridor operation");
+        check(nextOperation.isTransitUnprotected(transitChunk, () -> {
+                    transitReads.incrementAndGet(); return true;
+                }) && transitReads.get() == 2,
+                "a later corridor operation performs a fresh territory read rather than retaining authority");
         check(!nextOperation.isUnprotected(null, () -> true) &&
                         !nextOperation.isUnclaimed(null, () -> true) &&
+                        !nextOperation.isTransitUnprotected(null, () -> true) &&
                         !nextOperation.isUnprotected(new BlockPos(0, 0, 0), () -> { throw new IllegalStateException(); }),
                 "invalid or failed protection reads fail closed");
     }
@@ -168,6 +182,58 @@ public final class SafetyPerformanceRegression {
                 .insideClaim(false).protectedTerritory(true).build());
         check(!protectedThirdParty.transitAuthorized() && !protectedThirdParty.combatAuthorized(),
                 "a protected third-party territory remains protected during an unrelated war");
+
+        var targetReference = new BetterTargetingContactAdapter.TargetReference(
+                new TargetId(TargetId.Kind.ENTITY, TARGET), false);
+        check(BetterTargetingContactAdapter.finalAuthorization(targetReference, true, defensive),
+                "the final Better Targeting gate accepts only the exact currently authorized target");
+        check(!BetterTargetingContactAdapter.finalAuthorization(targetReference, false, defensive) &&
+                        !BetterTargetingContactAdapter.finalAuthorization(targetReference, true, protectedThirdParty),
+                "stale identity or territorial changes revoke the final fire decision before FireAuthorization");
+    }
+
+    private static void territorialTransitAndStructuralPolicy() {
+        var own = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, OWNER_A, null,
+                true, true, true, false);
+        check(FtbTerritoryAdapter.allowsOwnClaimTransit(own, true, true, true, false),
+                "a contextual target authorization can traverse only the actor's current effective own claim");
+        check(!FtbTerritoryAdapter.allowsOwnClaimTransit(own, false, true, true, false) &&
+                        !FtbTerritoryAdapter.allowsOwnClaimTransit(own, true, false, true, false),
+                "unconfirmed systems and targets without current authorization cannot use the own-claim exception");
+        check(!FtbTerritoryAdapter.allowsOwnClaimTransit(own, true, true, false, false) &&
+                        !FtbTerritoryAdapter.allowsOwnClaimTransit(own, true, true, true, true),
+                "effective-team mismatch and independent protections deny own-claim transit");
+        for (FtbTerritoryAdapter.Status status : List.of(FtbTerritoryAdapter.Status.UNCLAIMED,
+                FtbTerritoryAdapter.Status.CLAIMED_IDENTITY_UNKNOWN, FtbTerritoryAdapter.Status.MANAGER_UNAVAILABLE,
+                FtbTerritoryAdapter.Status.CHUNK_UNLOADED, FtbTerritoryAdapter.Status.INVALID_POSITION)) {
+            var unknown = new FtbTerritoryAdapter.Territory(status, null, null, false, false, false, false);
+            check(!FtbTerritoryAdapter.allowsOwnClaimTransit(unknown, true, true, true, false),
+                    "non-owned or indeterminate territory cannot receive a transit exception: " + status);
+        }
+
+        var hostileClaim = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, OWNER_B, null,
+                false, false, true, false);
+        check(FtbTerritoryAdapter.allowsStructuralWarDamage(hostileClaim, OWNER_A, true, true, true, true),
+                "structural permission requires an accredited action and current bilateral war on that claim");
+        check(!FtbTerritoryAdapter.allowsStructuralWarDamage(hostileClaim, OWNER_A, true, true, true, false) &&
+                        !FtbTerritoryAdapter.allowsStructuralWarDamage(hostileClaim, OWNER_A, false, true, true, true) &&
+                        !FtbTerritoryAdapter.allowsStructuralWarDamage(hostileClaim, OWNER_A, true, false, true, true) &&
+                        !FtbTerritoryAdapter.allowsStructuralWarDamage(hostileClaim, OWNER_A, true, true, false, true),
+                "structural authorization is revoked by ended war, missing attribution, wrong dimension, or invalid position");
+        check(!FtbTerritoryAdapter.allowsStructuralWarDamage(own, OWNER_A, true, true, true, true) &&
+                        !FtbTerritoryAdapter.allowsStructuralWarDamage(
+                                new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, OWNER_B, null,
+                                        false, true, true, false), OWNER_A, true, true, true, true),
+                "own, allied, and third-party claims remain structurally protected");
+
+        check(PlotGeometryBounds.blocks(false, true) && !PlotGeometryBounds.blocks(true, true),
+                "transit evidence does not remove physical collision checks for protected hulls");
+        check(!evaluate(base().build()).structuralDamageAuthorized() &&
+                        !evaluate(base().build()).neutralizationAuthorized(),
+                "combat or transit authorization never implies structural damage or neutralization");
+        check(!TrajectorySafety.validInput(new Actor(OWNER_A, "", PLATFORM),
+                        List.of(new Vec3(0, 70, 0), new Vec3(Double.POSITIVE_INFINITY, 70, 0)), 0.5),
+                "indeterminate corridor geometry remains fail-closed");
     }
 
     private static void warningAndNativeIff() {
@@ -187,6 +253,20 @@ public final class SafetyPerformanceRegression {
         check(CombatServices.nativeAllegianceMatches(new Actor(OWNER_A, "IFF-A", null), evidence) &&
                         !CombatServices.nativeAllegianceMatches(new Actor(OWNER_B, "IFF-A", null), evidence),
                 "native IFF evidence remains bound to its current owner identity");
+    }
+
+    private static void warningStorageBound() {
+        BoundedWarningLimiter<Integer> limiter = new BoundedWarningLimiter<>(1_024, 60_000);
+        for (int key = 0; key < 1_024; key++)
+            check(limiter.tryAcquire(key, 1_000), "warning key " + key + " fits below the hard cap");
+        check(limiter.size() == 1_024 && !limiter.tryAcquire(1_024, 1_000) && limiter.size() == 1_024,
+                "the 1,024-key warning store rejects growth instead of merely pruning occasionally");
+        check(!limiter.tryAcquire(0, 59_999) && limiter.tryAcquire(0, 61_000) && limiter.size() == 1_024,
+                "existing warning keys remain rate limited while permitted refreshes preserve the hard cap");
+        check(limiter.tryAcquire(1_024, 181_000) && limiter.size() <= 1_024,
+                "expired keys are reclaimed before admitting a new warning key");
+        limiter.clear();
+        check(limiter.size() == 0, "server shutdown clears the bounded warning store");
     }
 
     private static OperationalCore.Decision evaluate(OperationalCore.Evidence evidence) {

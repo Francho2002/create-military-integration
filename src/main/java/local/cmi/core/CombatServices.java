@@ -377,6 +377,36 @@ public final class CombatServices {
             return true;
         }
     }
+    /**
+     * Chunk-specific transit check after TrajectorySafety has freshly authorized one exact target.
+     * The only bypass is the actor's current FTB member claim; MineColonies and all other claims
+     * remain protected. Iff.claim's FRIEND result is the same FTB Chunks membership signal here.
+     */
+    public static boolean isProtectedForAuthorizedTransitChunk(ServerLevel level, Actor actor, BlockPos block,
+            boolean targetCurrentlyAuthorized, UUID effectiveTeamId) {
+        if (level == null || actor == null || actor.owner() == null) return true;
+        try {
+            server(level);
+            if (block == null || block.getY() < level.getMinBuildHeight() || block.getY() >= level.getMaxBuildHeight() ||
+                    !level.getWorldBorder().isWithinBounds(block) || !level.hasChunkAt(block)) return true;
+            FtbTerritoryAdapter.Territory territory = FtbTerritoryAdapter.resolve(level, block, actor.owner());
+            boolean colonyProtected = net.neoforged.fml.ModList.get().isLoaded("minecolonies") &&
+                    com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level, block);
+            boolean sameEffectiveTeam = territory.teamId() != null &&
+                    territory.teamId().equals(effectiveTeamId) && territory.teamMember();
+            boolean ownClaimTransit = FtbTerritoryAdapter.allowsOwnClaimTransit(territory, true,
+                    targetCurrentlyAuthorized, sameEffectiveTeam, colonyProtected);
+            if (colonyProtected) return true;
+            if (ownClaimTransit) return false;
+
+            var allegiance = Iff.Allegiance.of(level, actor.owner(), "", List.of(), actor.iff() == null ? "" : actor.iff());
+            if (Iff.claim(level, allegiance, new net.minecraft.world.level.ChunkPos(block)) == Iff.Side.FRIEND)
+                return true;
+            return FtbTerritoryAdapter.isProtected(territory, actor.owner(), FtbTerritoryAdapter.Action.GENERAL);
+        } catch (RuntimeException unavailable) {
+            return true;
+        }
+    }
     private static boolean isProtectedForAction(ServerLevel level,Actor actor,Vec3 position,FtbTerritoryAdapter.Action action,boolean accreditedExplosion){
         if(level==null||actor==null||action==null)return true;
         server(level);

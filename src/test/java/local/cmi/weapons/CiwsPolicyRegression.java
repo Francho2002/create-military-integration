@@ -82,10 +82,10 @@ public final class CiwsPolicyRegression {
         check(coordinator.contains("TrackCategory.PROJECTILE") && coordinator.contains("radar.getTracks()"),"physical radar authority");
         check(coordinator.indexOf("withinBudget(++scanned, MAX_TRACKS)")<coordinator.indexOf("t.trackCategory() != TrackCategory.PROJECTILE"),"entire radar snapshot has a bounded iteration");
         check(!coordinator.contains("CombatServices.contacts(")&&!coordinator.contains("getAllEntities(")&&!coordinator.contains("Sensor.scan("),"no global sensor");
-        check(coordinator.contains("TrajectorySafety.clear(")&&coordinator.contains("CombatServices.reserve(")&&coordinator.contains("WeaponAdapters.fire("),"safety, reservation and native fire");
-        check(coordinator.contains("FtbCompat.claimFriendly(")&&coordinator.contains(").isPresent()"),"all FTB claims block CIWS trajectory");
+        check(coordinator.contains("TrajectorySafety.clearForAuthorizedTransit(")&&coordinator.contains("CombatServices.reserve(")&&coordinator.contains("WeaponAdapters.fire("),"target-scoped corridor safety, reservation and native fire");
+        check(coordinator.contains("FtbTerritoryAdapter.resolve(level, probe, actor.owner())")&&coordinator.contains("Status.UNCLAIMED")&&coordinator.contains("allowsOwnClaimTransit"),"all FTB claims except the confirmed own claim block CIWS trajectory");
         check(coordinator.indexOf("if (!safePath(level, actor, cannon, plan.target()")<coordinator.indexOf("WeaponAdapters.fire("),"unsafe actual trajectory blocks request");
-        check(coordinator.contains("if (!safePath(level, actor, cannon, target, pivot, solver, solution.direction()"),"blocked planned trajectory is not reserved");
+        check(coordinator.contains("if (!safePath(level, actor, cannon, target, contact.id(), transitAction,"),"blocked target-scoped planned trajectory is not reserved");
         check(!coordinator.contains("new AbstractCannonProjectile")&&!coordinator.contains("CombatServices.neutralize("),"no synthetic spawn or predicted neutralization");
         String radarTagPath="data/create_radar/tags/entity_type/radar_projectile.json";
         String obsoleteRadarTagPath="data/create_radar/tags/entity_types/radar_projectile.json";

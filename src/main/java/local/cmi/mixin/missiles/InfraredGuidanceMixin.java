@@ -131,7 +131,13 @@ public abstract class InfraredGuidanceMixin {
         if (actor.owner() == null || found.isEmpty() || (interceptor ? !found.get().projectile() : !found.get().hot()) ||
                 !(interceptor ? CombatServices.canNeutralize(server, actor, found.get()) : CombatServices.canEngage(server, actor, found.get()))) { cmi$abortFlight(server, missile); return; }
         MilitaryContact target = found.get();
-        if (!TrajectorySafety.clear(server, actor, List.of(missile.position(), missile.position().add(missile.getDeltaMovement())), missile.getBbWidth() * 0.5, missile)) {
+        var transitAction = interceptor ? TrajectorySafety.TransitAction.NEUTRALIZATION
+                : TrajectorySafety.TransitAction.COMBAT;
+        var exactTarget = target.id().kind() == local.cmi.core.TargetId.Kind.ENTITY
+                ? server.getEntity(target.id().uuid()) : null;
+        if (!TrajectorySafety.clearForAuthorizedTransit(server, actor, target.id(), transitAction,
+                List.of(missile.position(), missile.position().add(missile.getDeltaMovement())),
+                missile.getBbWidth() * 0.5, missile, exactTarget)) {
             cmi$abortFlight(server, missile); return;
         }
         Vec3 offset = target.position().subtract(missile.position());
@@ -168,7 +174,9 @@ public abstract class InfraredGuidanceMixin {
         Vec3 steered = direction.lerp(aim, turn);
         if (steered.lengthSqr() > 1.0e-12) {
             Vec3 next = steered.normalize().scale(speed);
-            if (!TrajectorySafety.clear(server, actor, List.of(missile.position(), missile.position().add(next)), missile.getBbWidth() * 0.5, missile)) {
+            if (!TrajectorySafety.clearForAuthorizedTransit(server, actor, target.id(), transitAction,
+                    List.of(missile.position(), missile.position().add(next)), missile.getBbWidth() * 0.5,
+                    missile, exactTarget)) {
                 cmi$abortFlight(server, missile); return;
             }
             missile.setContraptionMotion(next);

@@ -62,8 +62,13 @@ public final class CompactCoordinator {
             var path = new ArrayList<Vec3>();
             path.add(new Vec3(aim.pivot().x(), aim.pivot().y(), aim.pivot().z()));
             for (var point : solver.path(dir, solution.flightTicks())) path.add(new Vec3(point.x(), point.y(), point.z()));
+            var transitAction = contact.projectile() ? TrajectorySafety.TransitAction.NEUTRALIZATION
+                    : TrajectorySafety.TransitAction.COMBAT;
+            var exactTarget = contact.id().kind() == local.cmi.core.TargetId.Kind.ENTITY
+                    ? level.getEntity(contact.id().uuid()) : null;
             if ((contact.projectile() ? CombatServices.canNeutralize(level, actor, contact)
-                    : CombatServices.canEngage(level, actor, contact)) && TrajectorySafety.clear(level, actor, path, 0.5, entity))
+                    : CombatServices.canEngage(level, actor, contact)) && TrajectorySafety.clearForAuthorizedTransit(
+                            level, actor, contact.id(), transitAction, path, 0.5, entity, exactTarget))
                 WeaponAdapters.fire(level, entity);
             return;
         }

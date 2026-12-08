@@ -138,6 +138,20 @@ public final class FtbDiplomacyAdapter {
         }
     }
 
+    /** Current effective team identity, resolved once for a single server-thread operation. */
+    public static UUID effectiveTeamId(UUID owner) {
+        if (owner == null) return null;
+        try {
+            FTBTeamsAPI.API api = FTBTeamsAPI.api();
+            if (api == null || !api.isManagerLoaded()) return null;
+            TeamManager manager = api.getManager();
+            Team effective = manager == null ? null : effectiveTeam(manager, owner);
+            return effective != null && effective.isValid() ? effective.getId() : null;
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
     /** Read the policy from the current FTB team record on each decision; unavailable data fails to WARNING. */
     public static FtbDiplomacyProperties.TerritorialPolicy territorialPolicy(UUID teamId) {
         if (teamId == null) return FtbDiplomacyProperties.TerritorialPolicy.WARNING;

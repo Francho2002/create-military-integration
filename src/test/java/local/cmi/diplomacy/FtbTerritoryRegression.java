@@ -36,6 +36,7 @@ public final class FtbTerritoryRegression {
     public static void main(String[] args) throws Exception {
         policyDecisions();
         reciprocalWar();
+        launchAuthorAccreditation();
         defensiveAuthorization();
         apiLookups();
         scopeCleanup();
@@ -93,6 +94,34 @@ public final class FtbTerritoryRegression {
         check(FtbTerritoryAdapter.protectsExplosion(
                         FtbTerritoryAdapter.Territory.state(FtbTerritoryAdapter.Status.MANAGER_UNAVAILABLE), true),
                 "unavailable territory manager remains protected");
+
+        var deniedOwner = claimed(false, false, true, false);
+        check(FtbTerritoryAdapter.allowsStructuralWarDamage(deniedOwner, OWNER_A, true, true, true, true),
+                "the common structural contract permits only an accredited current reciprocal-war action");
+        check(!FtbTerritoryAdapter.allowsStructuralWarDamage(deniedOwner, OWNER_A, false, true, true, true) &&
+                        !FtbTerritoryAdapter.allowsStructuralWarDamage(deniedOwner, OWNER_A, true, false, true, true) &&
+                        !FtbTerritoryAdapter.allowsStructuralWarDamage(deniedOwner, OWNER_A, true, true, false, true) &&
+                        !FtbTerritoryAdapter.allowsStructuralWarDamage(deniedOwner, OWNER_A, true, true, true, false),
+                "structural authorization fails closed for missing attribution, dimension, position or current war");
+        check(!FtbTerritoryAdapter.allowsStructuralWarDamage(claimed(true, false, true, false), OWNER_A,
+                        true, true, true, true) &&
+                        !FtbTerritoryAdapter.allowsStructuralWarDamage(claimed(false, true, true, false), OWNER_A,
+                                true, true, true, true),
+                "structural war authorization never bypasses territory ownership or native allies");
+
+        var ownClaim = claimed(true, true, true, true);
+        check(FtbTerritoryAdapter.allowsOwnClaimTransit(ownClaim, true, true, true, false),
+                "a confirmed effective member may transit their own claim even when FTB also marks them ally");
+        check(!FtbTerritoryAdapter.allowsOwnClaimTransit(ownClaim, false, true, true, false) &&
+                        !FtbTerritoryAdapter.allowsOwnClaimTransit(ownClaim, true, false, true, false) &&
+                        !FtbTerritoryAdapter.allowsOwnClaimTransit(ownClaim, true, true, false, false) &&
+                        !FtbTerritoryAdapter.allowsOwnClaimTransit(ownClaim, true, true, true, true),
+                "own-claim transit requires confirmed identity, current target permission, effective team, and no independent block");
+        check(!FtbTerritoryAdapter.allowsOwnClaimTransit(claimed(false, true, true, true), true, true, true, false) &&
+                        !FtbTerritoryAdapter.allowsOwnClaimTransit(
+                                FtbTerritoryAdapter.Territory.state(FtbTerritoryAdapter.Status.MANAGER_UNAVAILABLE),
+                                true, true, true, false),
+                "allied claims and unavailable territory state remain blocked for transit");
     }
 
     private static void reciprocalWar() {
@@ -135,6 +164,32 @@ public final class FtbTerritoryRegression {
         check(!FtbTerritoryExplosionContext.permitsChunk(new FtbTerritoryExplosionContext.TerritoryDecision(
                         OWNER_A, true, true, true, territory, false)),
                 "war ending before impact removes the exception");
+    }
+
+    private static void launchAuthorAccreditation() {
+        var author = new Actor(OWNER_A, "IFF-A", null);
+        var launched = new net.minecraft.nbt.CompoundTag();
+        launched.putBoolean("cmiManagedShot", true);
+        launched.putUUID("cmiOwner", OWNER_A);
+        launched.putString("cmiIff", "IFF-A");
+        launched.putInt("cmiLaunchAttributionVersion", 1);
+        Actor historical = FtbTerritoryExplosionContext.selectAccreditedAuthor(launched, null, false);
+        check(historical != null && historical.historicalLaunch() && historical.owner().equals(OWNER_A),
+                "a complete accredited launch tuple retains the historical author without consulting current platform ownership");
+
+        var ownerOnly = new net.minecraft.nbt.CompoundTag();
+        ownerOnly.putBoolean("cmiManagedShot", true);
+        ownerOnly.putUUID("cmiOwner", OWNER_A);
+        check(FtbTerritoryExplosionContext.selectAccreditedAuthor(ownerOnly, null, false) == null,
+                "an isolated owner UUID cannot authorize a structural exception");
+        check(FtbTerritoryExplosionContext.selectAccreditedAuthor(ownerOnly, author, false) == null &&
+                        FtbTerritoryExplosionContext.selectAccreditedAuthor(ownerOnly, author, true).equals(author),
+                "fallback attribution requires a matching currently confirmed native owner");
+        check(FtbTerritoryExplosionContext.selectAccreditedAuthor(launched, new Actor(TEAM_C, "", null), true) == null,
+                "a conflicting native shooter invalidates rather than replaces historical attribution");
+        launched.putInt("cmiLaunchAttributionVersion", 2);
+        check(FtbTerritoryExplosionContext.selectAccreditedAuthor(launched, null, false) == null,
+                "unsupported historical attribution versions fail closed");
     }
 
     private static void apiLookups() {

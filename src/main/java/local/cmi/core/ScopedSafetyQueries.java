@@ -10,6 +10,7 @@ import net.minecraft.world.level.ChunkPos;
 final class ScopedSafetyQueries {
     private final Map<BlockPos, Boolean> unprotected = new HashMap<>();
     private final Map<ChunkPos, Boolean> unclaimed = new HashMap<>();
+    private final Map<ChunkPos, Boolean> transitUnprotected = new HashMap<>();
     private int protectedReads;
     private int territoryReads;
     private int cacheHits;
@@ -23,6 +24,11 @@ final class ScopedSafetyQueries {
     /** Returns false on invalid input or read failure. */
     boolean isUnclaimed(ChunkPos position, BooleanSupplier read) {
         return read(unclaimed, position, read, false);
+    }
+
+    /** Reuses one complete territorial-protection read per physical chunk during one corridor check. */
+    boolean isTransitUnprotected(ChunkPos position, BooleanSupplier read) {
+        return read(transitUnprotected, position, read, false);
     }
 
     private <K> boolean read(Map<K, Boolean> cache, K position, BooleanSupplier supplier,

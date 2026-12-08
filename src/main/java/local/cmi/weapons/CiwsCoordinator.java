@@ -285,7 +285,10 @@ public final class CiwsCoordinator {
         } else if (!radarTrackStillCurrent(binding.radar(), plan.target(), selected.id(), plan.scannedAt(), now)) { clearLock(level, mount); return; }
         if (!motionStillCurrent(plan, current)) { clearLock(level, mount); return; }
         // Check the whole finite lifetime, including a miss beyond the enemy projectile.
-        if (!safePath(level, actor, cannon, plan.target(), pivot, plan.solver(), aim.barrel(), shell.lifetimeTicks())) { clearLock(level, mount); return; }
+        var transitAction = peBomb ? TrajectorySafety.TransitAction.STRICT_COMBAT
+                : TrajectorySafety.TransitAction.NEUTRALIZATION;
+        if (!safePath(level, actor, cannon, plan.target(), current.id(), transitAction,
+                pivot, plan.solver(), aim.barrel(), shell.lifetimeTicks())) { clearLock(level, mount); return; }
         if (peBomb && (!isProjectExplosiveInterceptionEnabled() ||
                 !projectExplosiveShotBindingCurrent(level, mount.getBlockPos(), binding.radar().getWorldPos(), cannon, actor) ||
                 ProjectExplosiveBombObservation.authorizeCiwsTargetFromRadar(level, actor,
@@ -437,7 +440,12 @@ public final class CiwsCoordinator {
             boolean inArc = Double.isFinite(angles[0]) && Double.isFinite(angles[1]) && angles[1] <= cannon.maximumElevation() && angles[1] >= -cannon.maximumDepression();
             if (!CiwsPolicy.acceptableSolution(true, inArc, solution.miss(), tolerance, solution.flightTicks(), shell.lifetimeTicks())) continue;
             // Do not monopolize a contact with a predicted corridor that cannot be authorized.
-            if (!safePath(level, actor, cannon, target, pivot, solver, solution.direction(), shell.lifetimeTicks())) continue;
+            var transitAction = ProjectExplosiveCompatibility.isConventionalBomb(target)
+                    ? TrajectorySafety.TransitAction.STRICT_COMBAT
+                    : contact.projectile() ? TrajectorySafety.TransitAction.NEUTRALIZATION
+                    : TrajectorySafety.TransitAction.COMBAT;
+            if (!safePath(level, actor, cannon, target, contact.id(), transitAction,
+                    pivot, solver, solution.direction(), shell.lifetimeTicks())) continue;
             result.add(new Plan(contact, target, input.scannedAt(), input.closestTime(), input.distanceSquared(), tolerance,
                     solver, solution, input.motionHistory(), motionAssessment));
         }
@@ -545,23 +553,35 @@ public final class CiwsCoordinator {
     }
 
     private static boolean safePath(ServerLevel level, Actor actor, PitchOrientedContraptionEntity cannon, Entity target,
+                                    TargetId targetId, TrajectorySafety.TransitAction transitAction,
                                     Vec3 pivot, FiringSolver solver, V3 direction, int lifetime) {
         var path = new ArrayList<Vec3>();
         path.add(pivot);
         for (V3 point : solver.path(direction, lifetime)) path.add(Ships.vec(point));
-        if (!TrajectorySafety.clear(level, actor, path, 0.5, cannon, target)) return false;
-        // FtbCompat returns Optional.of(true OR false) for a claimed chunk and empty for unclaimed.
-        // CIWS protects all claims, including owners that Iff.claim would label ENEMY.
+        if (!TrajectorySafety.clearForAuthorizedTransit(level, actor, targetId, transitAction,
+                path, 0.5, cannon, target)) return false;
+        boolean actorIdentityConfirmed = CombatServices.identityConfirmed(level, actor);
+        if (!actorIdentityConfirmed) return false;
+        // Preserve the CIWS rule that every claim blocks, except the actor's confirmed current claim.
         boolean chunksLoaded = net.neoforged.fml.ModList.get().isLoaded("ftbchunks");
         try {
-            if (chunksLoaded && (!com.mrvew.firecontrol.iff.FtbCompat.hasChunks() || !dev.ftb.mods.ftbchunks.api.FTBChunksAPI.api().isManagerLoaded())) return false;
+            if (chunksLoaded && !dev.ftb.mods.ftbchunks.api.FTBChunksAPI.api().isManagerLoaded()) return false;
             int budget = 12000;
+            java.util.UUID effectiveTeam = local.cmi.diplomacy.FtbDiplomacyAdapter.effectiveTeamId(actor.owner());
             if (chunksLoaded) for (int i = 1; i < path.size(); i++) {
                 AABB corridor = new AABB(path.get(i - 1), path.get(i)).inflate(1.0);
                 int x0 = (int)Math.floor(corridor.minX) >> 4, x1 = (int)Math.floor(corridor.maxX) >> 4;
                 int z0 = (int)Math.floor(corridor.minZ) >> 4, z1 = (int)Math.floor(corridor.maxZ) >> 4;
                 for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
-                    if (--budget < 0 || com.mrvew.firecontrol.iff.FtbCompat.claimFriendly(level, new ChunkPos(x, z), actor.owner(), List.of()).isPresent()) return false;
+                    if (--budget < 0) return false;
+                    BlockPos probe = BlockPos.containing(new Vec3(x * 16.0 + 8.0, path.get(i).y, z * 16.0 + 8.0));
+                    var territory = local.cmi.diplomacy.FtbTerritoryAdapter.resolve(level, probe, actor.owner());
+                    if (territory.status() == local.cmi.diplomacy.FtbTerritoryAdapter.Status.UNCLAIMED) continue;
+                    boolean ownMember = territory.status() == local.cmi.diplomacy.FtbTerritoryAdapter.Status.CLAIMED &&
+                            territory.teamId() != null && territory.teamId().equals(effectiveTeam) && territory.teamMember();
+                    boolean ownClaimTransit = local.cmi.diplomacy.FtbTerritoryAdapter.allowsOwnClaimTransit(
+                            territory, actorIdentityConfirmed, true, ownMember, false);
+                    if (!ownClaimTransit) return false;
                 }
             }
         } catch (RuntimeException | LinkageError missingClaimState) { return false; }

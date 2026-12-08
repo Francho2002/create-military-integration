@@ -57,7 +57,12 @@ public final class LauncherCoordinator {
             if (barrel.dot(worldDir) < 0.99999) return;
             if (barrel.dot(worldDir) < Math.cos(Math.toRadians(profile.seeker().lockFov() / 2))) return;
             Vec3 spawn = pivot.add(barrel.scale(profile.spawnDistance()));
-            if (!TrajectorySafety.clear(level, actor, List.of(spawn, contact.position()), 0.5, entity)) return;
+            var transitAction = interceptor ? TrajectorySafety.TransitAction.NEUTRALIZATION
+                    : TrajectorySafety.TransitAction.COMBAT;
+            var exactTarget = contact.id().kind() == local.cmi.core.TargetId.Kind.ENTITY
+                    ? level.getEntity(contact.id().uuid()) : null;
+            if (!TrajectorySafety.clearForAuthorizedTransit(level, actor, contact.id(), transitAction,
+                    List.of(spawn, contact.position()), 0.5, entity, exactTarget)) return;
             var info = profile.guidanceInfo();
             var blockEntity = BlockEntity.loadStatic(info.pos(), info.state(), info.nbt().copy(), level.registryAccess());
             if (!(blockEntity instanceof InfraredSeekerGuidanceBlockEntity)) return;

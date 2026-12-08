@@ -1,8 +1,11 @@
 package local.cmi.core;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3d;
+import local.cmi.diplomacy.FtbDiplomacyAdapter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -17,6 +20,11 @@ public final class TrajectorySafety {
 
     private TrajectorySafety() {}
 
+    /** Action-specific evidence required before the own-claim transit exception is considered. */
+    public enum TransitAction { COMBAT, STRICT_COMBAT, NEUTRALIZATION }
+
+    private record TransitContext(UUID effectiveTeamId) {}
+
     public static boolean clear(ServerLevel level, Actor actor, List<Vec3> path, double blastRadius) {
         return clear(level, actor, path, blastRadius, null);
     }
@@ -29,6 +37,24 @@ public final class TrajectorySafety {
     /** The second excluded entity is the already re-authorized CIWS target, never a category of entities. */
     public static boolean clear(ServerLevel level, Actor actor, List<Vec3> path, double blastRadius,
                                 Entity ignored, Entity authorizedTarget) {
+        return clearInternal(level, actor, path, blastRadius, ignored, authorizedTarget, null);
+    }
+
+    /**
+     * Contextual transit for one currently authorized target. This permits only the actor's own
+     * confirmed FTB claim in the corridor; it does not authorize collision, impact, block damage,
+     * or projectile neutralization. Callers still perform their action-specific final check.
+     */
+    public static boolean clearForAuthorizedTransit(ServerLevel level, Actor actor, TargetId targetId,
+            TransitAction action, List<Vec3> path, double blastRadius, Entity ignored, Entity exactTarget) {
+        if (!currentTargetAuthorization(level, actor, targetId, action, exactTarget)) return false;
+        UUID effectiveTeamId = FtbDiplomacyAdapter.effectiveTeamId(actor.owner());
+        TransitContext transit = new TransitContext(effectiveTeamId);
+        return clearInternal(level, actor, path, blastRadius, ignored, exactTarget, transit);
+    }
+
+    private static boolean clearInternal(ServerLevel level, Actor actor, List<Vec3> path,
+            double blastRadius, Entity ignored, Entity authorizedTarget, TransitContext transit) {
         if (level == null || level.getServer() == null || !level.getServer().isSameThread() ||
                 !validInput(actor, path, blastRadius)) return false;
         try {
@@ -52,8 +78,19 @@ public final class TrajectorySafety {
                     if (!geometryBudget.consume(1)) return false;
                     Vec3 p = new Vec3(x * 16.0 + 8, from.y, z * 16.0 + 8);
                     BlockPos block = BlockPos.containing(p);
-                    if (!scoped.isUnprotected(block,
-                            () -> level.hasChunkAt(block) && !CombatServices.isProtected(level, actor, p))) return false;
+                    if (transit == null) {
+                        if (!scoped.isUnprotected(block, () -> level.hasChunkAt(block) &&
+                                !CombatServices.isProtected(level, actor, p))) return false;
+                    } else {
+                        // FTB claims, MineColonies claims and IFF claim checks are chunk-scoped.
+                        // Validate each sampled position, then reuse their combined result only
+                        // for this chunk and this synchronous corridor operation.
+                        if (block.getY() < level.getMinBuildHeight() || block.getY() >= level.getMaxBuildHeight() ||
+                                !level.getWorldBorder().isWithinBounds(block) || !level.hasChunkAt(block)) return false;
+                        if (!scoped.isTransitUnprotected(new net.minecraft.world.level.ChunkPos(block),
+                                () -> !CombatServices.isProtectedForAuthorizedTransitChunk(level, actor, block,
+                                        true, transit.effectiveTeamId()))) return false;
+                    }
                 }
 
                 if (level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
@@ -110,6 +147,33 @@ public final class TrajectorySafety {
                 }
             }
             return true;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private static boolean currentTargetAuthorization(ServerLevel level, Actor actor, TargetId targetId,
+            TransitAction action, Entity exactTarget) {
+        if (level == null || actor == null || targetId == null || targetId.kind() == null ||
+                targetId.uuid() == null || action == null || level.getServer() == null ||
+                !level.getServer().isSameThread() || !CombatServices.identityConfirmed(level, actor)) return false;
+        try {
+            Optional<MilitaryContact> current = CombatServices.resolve(level, targetId);
+            if (current.isEmpty()) return false;
+            if (targetId.kind() == TargetId.Kind.ENTITY) {
+                Entity entity = level.getEntity(targetId.uuid());
+                if (entity == null || entity != exactTarget || !entity.isAlive() || entity.level() != level ||
+                        !entity.getUUID().equals(targetId.uuid())) return false;
+            } else if (exactTarget != null) {
+                return false;
+            }
+            return switch (action) {
+                case COMBAT -> CombatServices.canEngage(level, actor, current.get());
+                case STRICT_COMBAT -> targetId.kind() == TargetId.Kind.ENTITY &&
+                        CombatServices.canEngageWithoutTerritorialDefense(level, actor, current.get());
+                case NEUTRALIZATION -> targetId.kind() == TargetId.Kind.ENTITY &&
+                        CombatServices.canNeutralize(level, actor, current.get());
+            };
         } catch (RuntimeException unavailable) {
             return false;
         }

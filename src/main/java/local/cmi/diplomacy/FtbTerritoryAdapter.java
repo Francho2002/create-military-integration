@@ -6,11 +6,10 @@ import dev.ftb.mods.ftbchunks.api.ChunkTeamData;
 import dev.ftb.mods.ftbchunks.api.FTBChunksAPI;
 import dev.ftb.mods.ftblibrary.math.ChunkDimPos;
 import dev.ftb.mods.ftbteams.api.Team;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import local.cmi.core.Actor;
+import local.cmi.core.BoundedWarningLimiter;
 import local.cmi.core.Relation;
 import local.cmi.core.SableOwnershipAdapter;
 import net.minecraft.core.BlockPos;
@@ -26,7 +25,8 @@ public final class FtbTerritoryAdapter {
     private static final double MAX_HORIZONTAL_COORDINATE = 30_000_000.0;
     private static final long WARNING_INTERVAL_MILLIS = 60_000L;
     private static final int MAX_WARNING_KEYS = 1_024;
-    private static final Map<WarningKey, Long> LAST_WARNINGS = new ConcurrentHashMap<>();
+    private static final BoundedWarningLimiter<WarningKey> LAST_WARNINGS =
+            new BoundedWarningLimiter<>(MAX_WARNING_KEYS, WARNING_INTERVAL_MILLIS);
 
     private FtbTerritoryAdapter() {}
 
@@ -199,7 +199,11 @@ public final class FtbTerritoryAdapter {
         if (action == Action.EXPLOSION_TERRAIN) {
             boolean reciprocalWar = accreditedExplosion && allowsWarException(territory, actor.owner()) &&
                     FtbDiplomacyAdapter.isReciprocalWar(actor.owner(), territory.team());
-            return protectsExplosion(territory, reciprocalWar);
+            boolean physicalPositionValid = validatedBlockPos(position, level.getMinBuildHeight(),
+                    level.getMaxBuildHeight()) != null;
+            boolean structuralAuthorization = allowsStructuralWarDamage(territory, actor.owner(),
+                    accreditedExplosion, true, physicalPositionValid, reciprocalWar);
+            return protectsExplosion(territory, structuralAuthorization);
         }
         return isProtected(territory, actor.owner(), action);
     }
@@ -214,6 +218,25 @@ public final class FtbTerritoryAdapter {
             catch (RuntimeException unavailable) { relation = Relation.UNKNOWN; }
         }
         return protects(territory, relation, action, false);
+    }
+
+    /**
+     * The single action-scoped contract for structural damage during reciprocal war.
+     * Combat and corridor transit decisions are deliberately not accepted as evidence here.
+     */
+    public static boolean allowsStructuralWarDamage(Territory territory, UUID attackerOwner,
+            boolean accreditedAction, boolean dimensionMatches, boolean physicalPositionValid,
+            boolean reciprocalWar) {
+        return accreditedAction && dimensionMatches && physicalPositionValid && reciprocalWar &&
+                allowsWarException(territory, attackerOwner);
+    }
+
+    /** Pure gate for the narrow exception that permits an authorized shot to cross its owner's claim. */
+    public static boolean allowsOwnClaimTransit(Territory territory, boolean actorIdentityConfirmed,
+            boolean targetCurrentlyAuthorized, boolean effectiveMember, boolean independentProtection) {
+        return territory != null && territory.status() == Status.CLAIMED && territory.teamId() != null &&
+                territory.teamMember() && actorIdentityConfirmed && targetCurrentlyAuthorized &&
+                effectiveMember && !independentProtection;
     }
 
     /**
@@ -345,19 +368,7 @@ public final class FtbTerritoryAdapter {
                 intruderTeam == null || territory.teamId() == null) return;
         WarningKey key = new WarningKey(level.dimension().location().toString(), territory.teamId(), intruderTeam);
         long now = System.currentTimeMillis();
-        final boolean[] send = {false};
-        LAST_WARNINGS.compute(key, (ignored, previous) -> {
-            if (warningDue(previous, now)) {
-                send[0] = true;
-                return now;
-            }
-            return previous;
-        });
-        if (LAST_WARNINGS.size() > MAX_WARNING_KEYS) {
-            long oldestAllowed = now - WARNING_INTERVAL_MILLIS * 2;
-            LAST_WARNINGS.entrySet().removeIf(entry -> entry.getValue() < oldestAllowed);
-        }
-        if (!send[0]) return;
+        if (!LAST_WARNINGS.tryAcquire(key, now)) return;
         Component message = Component.translatable("cmi.territory.warning", territory.team().getName());
         try {
             for (var member : territory.team().getOnlineMembers()) member.sendSystemMessage(message);
