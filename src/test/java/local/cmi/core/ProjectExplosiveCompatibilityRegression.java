@@ -169,8 +169,8 @@ public final class ProjectExplosiveCompatibilityRegression {
         check(!compatibility.contains("lil1llilol11") && !compatibility.contains("projectexplosive.") &&
                 !compatibility.contains("Class.forName"), "adapter uses no PE classes or reflection");
         check(coordinator.contains("radar.getTracks()") && coordinator.contains("CombatServices.relation(level, actor, contact)") &&
-                coordinator.contains("CombatServices.canEngage(level, actor, contact)"),
-                "physical radar and regular identity/IFF authorization remain authoritative");
+                observation.contains("CombatServices.canEngageWithoutTerritorialDefense(level, observer, base)"),
+                "physical radar, current identity/IFF and strict non-defensive PE authorization remain authoritative");
         check(!coordinator.contains("getAllEntities(") && !coordinator.contains("CombatServices.contacts(") &&
                 !coordinator.contains("Sensor.scan("), "no global sensor was introduced");
         String plans = coordinator.substring(coordinator.indexOf("private static List<Plan> plans("),
@@ -195,8 +195,13 @@ public final class ProjectExplosiveCompatibilityRegression {
         check(!combat.contains("projectexplosive:") && combat.contains("AbstractCannonProjectile") &&
                 combat.contains("wariumce:radar_spear_missile_projectile") && combat.contains("NeutralizationPolicy.allows(key.toString(),projectile(e))"),
                 "legacy CBC/Warium recognition is preserved and destructive permission is separately centralized");
-        check(combat.contains("!neutralizable(e)") && neutralization.contains("classifyRegistryId(registryId).neutralizable()"),
-                "central neutralize path requires explicit policy beyond recognition and IFF");
+        check(combat.contains("currentNeutralizationCandidate(level,observer,observed)") &&
+                combat.contains("return candidate!=null&&candidate.execute()") &&
+                combat.contains("NeutralizationPolicy.authorizes(") &&
+                combat.contains("NeutralizationPolicy.executeIfAuthorized(") &&
+                combat.contains("isProtectedForEntityDamage(level,observer,target)") &&
+                neutralization.contains("classifyRegistryId(registryId).neutralizable()"),
+                "central neutralize route re-resolves the target and invokes the separately tested destructive gate");
         check(interception.contains("ProjectExplosiveCompatibility.isProjectExplosive(other)") &&
                 interception.contains("ProjectExplosiveInterception.canHit(self,l,other)") &&
                 interception.contains("ProjectExplosiveInterception.onPhysicalCbcHit(self,l,other)") &&

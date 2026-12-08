@@ -69,7 +69,7 @@ public final class RadarSpearAreaDamage {
             RadarSpearDiagnostics.event(missile, "impact_rejected", "profile=explosive_sable stage=managed_identity_or_arming");
             return false;
         }
-        Actor actor=new Actor(data.getUUID("cmiOwner"),data.getString("cmiIff"),data.hasUUID("cmiPlatform")?data.getUUID("cmiPlatform"):null);
+        Actor actor=CombatServices.projectileActor(data, () -> null);
         TargetId target=new TargetId(TargetId.Kind.SABLE,data.getUUID("cmiTargetId"));
         long tick=level.getGameTime();
         if (!RadarSpearImpact.matchesProfile(data,missile.getUUID(),tick,actor,target,"explosive_sable")) {

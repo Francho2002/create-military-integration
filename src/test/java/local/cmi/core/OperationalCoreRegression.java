@@ -32,7 +32,7 @@ public final class OperationalCoreRegression {
         defenseDoesNotAuthorizeStructureOrRetaliation();
         projectileHistoryAndNeutralization();
         hostileMobAndStaleSnapshot();
-        if (assertions < 32) throw new AssertionError("Expected at least 32 operational cases, got " + assertions);
+        if (assertions < 43) throw new AssertionError("Expected at least 43 operational cases, got " + assertions);
         System.out.println("Operational core regression passed: " + assertions + " assertions");
     }
 
@@ -179,16 +179,64 @@ public final class OperationalCoreRegression {
         tag.putUUID("cmiOwner", OBSERVER);
         tag.putUUID("cmiPlatform", PLATFORM);
         tag.putString("cmiIff", "HISTORICAL-IFF");
+        tag.putInt("cmiLaunchAttributionVersion", 1);
         Actor actor = CombatServices.projectileActor(tag, () -> new Actor(TARGET, "CURRENT-IFF", SABLE_TARGET));
-        check(actor.owner().equals(OBSERVER) && actor.platform().equals(PLATFORM) && actor.iff().equals("HISTORICAL-IFF"),
+        check(actor.owner().equals(OBSERVER) && actor.platform().equals(PLATFORM) && actor.iff().equals("HISTORICAL-IFF") && actor.historicalLaunch(),
                 "historical projectile author/platform/IFF are not reassigned to current platform owner");
+        check(CombatServices.identityConfirmation(true,true,false)&&
+                        !CombatServices.identityConfirmation(true,false,false)&&
+                        CombatServices.identityConfirmation(true,false,true),
+                "accredited launch author survives a platform-owner change while an unconfirmed active platform is rejected");
         check(!CombatServices.samePlatformFriendly(PLATFORM, PLATFORM, true) &&
                         CombatServices.samePlatformFriendly(PLATFORM, PLATFORM, false),
                 "a projectile's historical launch platform cannot override its credited author");
+        check(CombatServices.usesProjectileAttribution(false,true) &&
+                        !CombatServices.samePlatformFriendly(PLATFORM,PLATFORM,
+                                CombatServices.usesProjectileAttribution(false,true)),
+                "recognized non-Projectile CBC munitions use historical attribution without platform friendship");
+        var isolated = new net.minecraft.nbt.CompoundTag();
+        isolated.putUUID("cmiOwner", OBSERVER);
+        check(CombatServices.projectileAuthor(isolated)==null &&
+                        CombatServices.projectileActor(isolated,()->new Actor(TARGET,"native",null)).owner().equals(TARGET),
+                "an isolated historical owner UUID is rejected in favor of the native projectile owner");
+        var unknownVersion = tag.copy(); unknownVersion.putInt("cmiLaunchAttributionVersion",99);
+        check(CombatServices.projectileAuthor(unknownVersion)==null,
+                "unknown historical attribution formats do not grant identity");
+        var malformedPlatform = tag.copy(); malformedPlatform.putString("cmiPlatform","not-a-uuid");
+        check(CombatServices.projectileAuthor(malformedPlatform)==null,
+                "malformed historical platform metadata does not grant identity");
         var decision = evaluate(intruder(FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE).build());
-        check(decision.combatAuthorized() && !decision.neutralizationAuthorized() &&
-                        !NeutralizationPolicy.allows("projectexplosive:unknown_bomb", true),
-                "combat classification cannot expand the independent neutralization whitelist");
+        check(decision.combatAuthorized() && !decision.neutralizationAuthorized(),
+                "defensive territorial combat remains independent from destructive authorization");
+        check(!NeutralizationPolicy.authorizes("createbigcannons:autocannon_bullet",true,true,true,true,
+                        Relation.NEUTRAL,false),
+                "a defensive intruder is not neutralizable without the pre-existing hostile relation");
+        check(NeutralizationPolicy.authorizes("createbigcannons:autocannon_bullet",true,true,true,true,
+                        Relation.ENEMY,false),
+                "a currently hostile, attributed, unprotected, whitelisted projectile remains neutralizable");
+        check(!NeutralizationPolicy.authorizes("projectexplosive:small_bomb",true,true,true,true,
+                        Relation.ENEMY,false),
+                "generic neutralization remains closed to Project Explosive despite projectile recognition");
+        check(!NeutralizationPolicy.authorizes("createbigcannons:autocannon_bullet",true,true,true,true,
+                        Relation.NEUTRAL,true) &&
+                        !NeutralizationPolicy.authorizes("createbigcannons:autocannon_bullet",false,true,true,true,
+                                Relation.ENEMY,false),
+                "protected or stale targets remain blocked at the production neutralization gate");
+        check(!NeutralizationPolicy.authorizes("createbigcannons:autocannon_bullet",true,true,false,true,
+                        Relation.ENEMY,false) &&
+                        !NeutralizationPolicy.authorizes("createbigcannons:autocannon_bullet",true,true,true,false,
+                                Relation.ENEMY,false),
+                "unconfirmed attacker identity and unknown target attribution both fail closed");
+        check(!NeutralizationPolicy.allowsStrictHostileTargeting(true,true,true,Relation.NEUTRAL,false) &&
+                        NeutralizationPolicy.allowsStrictHostileTargeting(true,true,true,Relation.ENEMY,false),
+                "the separate PE hostile-target gate excludes contextual defense while retaining enemy targets");
+        boolean[] discarded = {false};
+        check(!NeutralizationPolicy.executeIfAuthorized("createbigcannons:autocannon_bullet",true,true,
+                        true,true,Relation.NEUTRAL,false,()->discarded[0]=true) && !discarded[0],
+                "the production neutralize action does not discard a territorially defensive but non-hostile target");
+        check(NeutralizationPolicy.executeIfAuthorized("createbigcannons:autocannon_bullet",true,true,
+                        true,true,Relation.ENEMY,false,()->discarded[0]=true) && discarded[0],
+                "the production neutralize action executes only after its independent strict gate passes");
     }
 
     private static void hostileMobAndStaleSnapshot() {

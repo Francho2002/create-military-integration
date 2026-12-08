@@ -41,7 +41,8 @@ public final class CompactCoordinator {
             var current = CombatServices.resolve(level, snapshot.id());
             if (current.isEmpty()) continue;
             var contact = current.get();
-            if (!CombatServices.canEngage(level, actor, contact)) continue;
+            if (contact.projectile() ? !CombatServices.canNeutralize(level, actor, contact)
+                    : !CombatServices.canEngage(level, actor, contact)) continue;
             Vec3 target = contact.position();
             Vec3 targetVelocity = contact.velocity();
             var motion = new TargetMotion(new V3(target.x, target.y, target.z), new V3(targetVelocity.x, targetVelocity.y, targetVelocity.z), V3.ZERO);
@@ -61,7 +62,8 @@ public final class CompactCoordinator {
             var path = new ArrayList<Vec3>();
             path.add(new Vec3(aim.pivot().x(), aim.pivot().y(), aim.pivot().z()));
             for (var point : solver.path(dir, solution.flightTicks())) path.add(new Vec3(point.x(), point.y(), point.z()));
-            if (CombatServices.canEngage(level, actor, contact) && TrajectorySafety.clear(level, actor, path, 0.5, entity))
+            if ((contact.projectile() ? CombatServices.canNeutralize(level, actor, contact)
+                    : CombatServices.canEngage(level, actor, contact)) && TrajectorySafety.clear(level, actor, path, 0.5, entity))
                 WeaponAdapters.fire(level, entity);
             return;
         }

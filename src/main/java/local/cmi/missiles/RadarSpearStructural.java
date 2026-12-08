@@ -43,8 +43,7 @@ public final class RadarSpearStructural {
             RadarSpearDiagnostics.event(missile, "impact_rejected", "profile=direct_sable stage=managed_identity_or_arming");
             return false;
         }
-        Actor actor = new Actor(data.getUUID("cmiOwner"), data.getString("cmiIff"),
-                data.hasUUID("cmiPlatform") ? data.getUUID("cmiPlatform") : null);
+        Actor actor = CombatServices.projectileActor(data, () -> null);
         TargetId target = new TargetId(TargetId.Kind.SABLE, data.getUUID("cmiTargetId"));
         if (!RadarSpearImpact.matchesProfile(data, missile.getUUID(), level.getGameTime(), actor, target, "direct_sable")) {
             RadarSpearDiagnostics.event(missile, "impact_rejected", "profile=direct_sable stage=profile_authorization");

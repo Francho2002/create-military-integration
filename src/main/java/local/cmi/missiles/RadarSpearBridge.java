@@ -59,7 +59,7 @@ public final class RadarSpearBridge {
             target = CombatServices.contacts(level).stream().filter(c -> c.bounds().contains(point))
                     .min(Comparator.comparingDouble(c -> c.position().distanceToSqr(point)));
         }
-        if (target.isEmpty() || !CombatServices.canEngage(level, actor, target.get())) {
+        if (target.isEmpty() || !authorized(level, actor, target.get())) {
             RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=" + (target.isEmpty() ? "no_contact_at_designated_point" : "target_not_engageable") + " point=" + RadarSpearDiagnostics.vec(point));
             return false;
         }
@@ -72,6 +72,7 @@ public final class RadarSpearBridge {
         t.putUUID("cmiOwner", actor.owner());
         t.putString("cmiIff", actor.iff() == null ? "" : actor.iff());
         if (actor.platform() != null) t.putUUID("cmiPlatform", actor.platform());
+        CombatServices.markLaunchAttribution(t, level, actor);
         t.putUUID("cmiTargetId", target.get().id().uuid());
         t.putString("cmiTargetKind", target.get().id().kind().name());
         t.putBoolean("cmiManaged", true);
@@ -92,8 +93,8 @@ public final class RadarSpearBridge {
                 || (t.contains("Time") && (!t.contains("Time", 99) || !Double.isFinite(t.getDouble("Time"))))) return false;
         try {
             var id = new TargetId(TargetId.Kind.valueOf(t.getString("cmiTargetKind")), t.getUUID("cmiTargetId"));
-            var actor = new Actor(t.getUUID("cmiOwner"), t.getString("cmiIff"), t.hasUUID("cmiPlatform") ? t.getUUID("cmiPlatform") : null);
-            return CombatServices.resolve(level, id).filter(target -> CombatServices.canEngage(level, actor, target)
+            var actor = CombatServices.projectileActor(t, () -> null);
+            return CombatServices.resolve(level, id).filter(target -> authorized(level, actor, target)
                     && RadarSpearImpact.matchesGuidance(t, missile.getUUID(), level.getGameTime(), actor, id, target.projectile())).isPresent();
         } catch (IllegalArgumentException invalidKind) { return false; }
     }
@@ -102,7 +103,7 @@ public final class RadarSpearBridge {
         CompoundTag t = missile.getPersistentData();
         if (t.hasUUID("cmiOwner") && t.hasUUID("cmiTargetId") && t.getUUID("cmiTargetId").equals(hit.getUUID())
                 && "ENTITY".equals(t.getString("cmiTargetKind")) && t.getDouble("Time") >= 10) {
-            Actor actor = new Actor(t.getUUID("cmiOwner"), t.getString("cmiIff"), t.hasUUID("cmiPlatform") ? t.getUUID("cmiPlatform") : null);
+            Actor actor = CombatServices.projectileActor(t, () -> null);
             TargetId id = new TargetId(TargetId.Kind.ENTITY, hit.getUUID());
             CombatServices.resolve(level, id).filter(MilitaryContact::projectile).ifPresent(target -> {
                 if (RadarSpearImpact.matches(t, missile.getUUID(), level.getGameTime(), actor, id, true)
@@ -160,7 +161,7 @@ public final class RadarSpearBridge {
     public static boolean preflight(ServerLevel level, Entity missile) {
         if (!validManaged(level, missile)) return false;
         CompoundTag t = missile.getPersistentData();
-        Actor actor = new Actor(t.getUUID("cmiOwner"), t.getString("cmiIff"), t.hasUUID("cmiPlatform") ? t.getUUID("cmiPlatform") : null);
+        Actor actor = CombatServices.projectileActor(t, () -> null);
         return allowedPath(level, actor, missile, missile.position(), missile.position().add(missile.getDeltaMovement()));
     }
     public static void tick(ServerLevel level, Entity missile) {
@@ -169,7 +170,7 @@ public final class RadarSpearBridge {
             RadarSpearDiagnostics.event(missile, "guidance_rejected", "reason=owner_missing");
             discard(missile); return;
         }
-        Actor actor = new Actor(t.getUUID("cmiOwner"), t.getString("cmiIff"), t.hasUUID("cmiPlatform") ? t.getUUID("cmiPlatform") : null);
+        Actor actor = CombatServices.projectileActor(t, () -> null);
         double time = t.getDouble("Time") + 1;
         t.putDouble("Time", time); t.putDouble("MaxTime", 130);
         RadarSpearDiagnostics.guidanceActive(missile);
@@ -189,7 +190,7 @@ public final class RadarSpearBridge {
             try { found = CombatServices.resolve(level, new TargetId(TargetId.Kind.valueOf(t.getString("cmiTargetKind")), t.getUUID("cmiTargetId"))); }
             catch (IllegalArgumentException ignored) { }
         }
-        if (found.isEmpty() || !CombatServices.canEngage(level, actor, found.get())) {
+        if (found.isEmpty() || !authorized(level, actor, found.get())) {
             RadarSpearDiagnostics.transition(missile, "cmiDiagTargetState", "guidance_target_lost", "lost", "reason=target_missing_or_not_hostile");
             t.remove("cmiTargetId"); return;
         }
@@ -214,6 +215,9 @@ public final class RadarSpearBridge {
             discard(missile); return;
         }
         missile.setDeltaMovement(next);
+    }
+    private static boolean authorized(ServerLevel level,Actor actor,MilitaryContact target){
+        return target.projectile()?CombatServices.canNeutralize(level,actor,target):CombatServices.canEngage(level,actor,target);
     }
     private static double clamp(double old, double next, double limit) { return Math.min(old + limit, Math.max(old - limit, next)); }
 }

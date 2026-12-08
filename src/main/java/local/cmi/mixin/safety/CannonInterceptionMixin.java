@@ -20,7 +20,7 @@ public abstract class CannonInterceptionMixin {
         if(!self.getPersistentData().getBoolean("cmiManagedShot"))return;
         if(!CombatServices.neutralizable(other))return;
         var c=CombatServices.resolve(l,new TargetId(TargetId.Kind.ENTITY,other.getUUID()));
-        cir.setReturnValue(other!=self&&self.getOwner()!=other&&c.isPresent()&&CombatServices.canEngage(l,CombatServices.actor(l,self),c.get()));
+        cir.setReturnValue(other!=self&&self.getOwner()!=other&&c.isPresent()&&CombatServices.canNeutralize(l,CombatServices.actor(l,self),c.get()));
     }
     @Inject(method="onHitEntity",at=@At("HEAD"),cancellable=true,remap=false)
     private void cmi$hit(Entity other,ProjectileContext context,CallbackInfoReturnable<Boolean> cir){

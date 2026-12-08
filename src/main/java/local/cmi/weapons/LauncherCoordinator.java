@@ -36,7 +36,8 @@ public final class LauncherCoordinator {
             var current = CombatServices.resolve(level, snapshot.id());
             if (current.isEmpty()) continue;
             var contact = current.get();
-            if (!CombatServices.canEngage(level, actor, contact)) continue;
+            if (!(interceptor ? CombatServices.canNeutralize(level, actor, contact)
+                    : CombatServices.canEngage(level, actor, contact))) continue;
             if (interceptor ? !contact.projectile() || contact.velocity().dot(contact.position().subtract(pivot)) >= 0 : !contact.hot()) continue;
             Vec3 offset = contact.position().subtract(pivot);
             double distance = offset.length();
@@ -70,7 +71,8 @@ public final class LauncherCoordinator {
             var bore = profile.guidanceBore();
             bore.loadBlock(updated);
             try {
-                if (CombatServices.canEngage(level, actor, contact)) WeaponAdapters.fire(level, entity);
+                if (interceptor ? CombatServices.canNeutralize(level, actor, contact)
+                        : CombatServices.canEngage(level, actor, contact)) WeaponAdapters.fire(level, entity);
             } finally {
                 // Native firing clears consumed blocks. Restore only when it rejected the launch.
                 if (bore.block() == updated) bore.loadBlock(info);

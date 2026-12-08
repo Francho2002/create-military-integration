@@ -43,20 +43,31 @@ public final class CreateMilitaryIntegration {
             if(ProjectExplosiveCompatibility.isProjectExplosive(target)){event.getAffectedEntities().remove(target);continue;}
             if(target==source||!CombatServices.neutralizable(target))continue;
             var contact=CombatServices.resolve(level,new TargetId(TargetId.Kind.ENTITY,target.getUUID()));
-            if(contact.isPresent()&&CombatServices.canEngage(level,actor,contact.get())&&net.minecraft.world.level.Explosion.getSeenPercent(event.getExplosion().center(),target)>0&&CombatServices.neutralize(level,actor,contact.get())) event.getAffectedEntities().remove(target);
+            if(contact.isPresent()&&CombatServices.canNeutralize(level,actor,contact.get())&&net.minecraft.world.level.Explosion.getSeenPercent(event.getExplosion().center(),target)>0&&CombatServices.neutralize(level,actor,contact.get())) event.getAffectedEntities().remove(target);
         }
         event.getAffectedEntities().removeIf(target->{
             if(ProjectExplosiveCompatibility.isProjectExplosive(target))return true;
             var contact=CombatServices.resolve(level,new TargetId(TargetId.Kind.ENTITY,target.getUUID()));
-            // canEngage rechecks diplomacy and applies FTB's PvP flag only to player victims.
-            return contact.isEmpty()||!CombatServices.canEngage(level,actor,contact.get());
+            if(contact.isEmpty())return true;
+            // Projectiles follow the independent legacy neutralization rules; territorial defense
+            // combat authority applies only to ordinary entity damage.
+            return CombatServices.projectile(target)
+                    ?!CombatServices.canNeutralize(level,actor,contact.get())
+                    :!CombatServices.canEngage(level,actor,contact.get());
         });
         event.getAffectedBlocks().removeIf(pos->CombatServices.isProtectedFromExplosionTerrain(
                 level,actor,net.minecraft.world.phys.Vec3.atCenterOf(pos),accreditedExplosion));
     }
     private void spawned(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event){
         var actor=ShotContext.current();if(!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)||actor==null||actor.owner()==null||!CombatServices.projectile(event.getEntity()))return;
-        var t=event.getEntity().getPersistentData();if(ShotContext.managed())t.putBoolean("cmiManagedShot",true);t.putUUID("cmiOwner",actor.owner());t.putString("cmiIff",actor.iff()==null?"":actor.iff());if(actor.platform()!=null)t.putUUID("cmiPlatform",actor.platform());
+        var t=event.getEntity().getPersistentData();if(ShotContext.managed())t.putBoolean("cmiManagedShot",true);
+        if(CombatServices.identityConfirmed(level,actor)){
+            t.putUUID("cmiOwner",actor.owner());t.putString("cmiIff",actor.iff()==null?"":actor.iff());
+            if(actor.platform()!=null)t.putUUID("cmiPlatform",actor.platform());else t.remove("cmiPlatform");
+            CombatServices.markLaunchAttribution(t,level,actor);
+        }else{
+            t.remove("cmiOwner");t.remove("cmiIff");t.remove("cmiPlatform");t.remove("cmiLaunchAttributionVersion");
+        }
         ProjectExplosiveInterception.captureManagedCannonShot(level,event.getEntity(),actor);
     }
     private void stopped(ServerStoppedEvent event){CombatServices.clear();local.cmi.weapons.CiwsCoordinator.clear();ProjectExplosiveInterception.clear();FtbDiplomacyService.clearRateLimits();local.cmi.diplomacy.FtbTerritoryAdapter.clearWarnings();}

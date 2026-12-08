@@ -211,7 +211,7 @@ public final class ProjectExplosiveBombObservation {
                 return java.util.Optional.empty();
             Relation relation = CombatServices.relation(level, observer, base);
             boolean protectedTarget = CombatServices.isProtected(level, observer, entity.position());
-            boolean engageable = CombatServices.canEngage(level, observer, base);
+            boolean engageable = CombatServices.canEngageWithoutTerritorialDefense(level, observer, base);
             var key = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
             if (key == null || !NeutralizationPolicy.allowsConventionalBombAcquisition(key.toString(),
                     CmiConfig.projectExplosiveConventionalInterceptionEnabled(), true, true, true,

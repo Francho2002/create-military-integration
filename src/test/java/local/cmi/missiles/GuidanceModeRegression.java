@@ -35,7 +35,7 @@ public final class GuidanceModeRegression {
         String flight = ir.substring(guide);
         check(flight.contains("!ManagedGuidanceData.validMode(cmi$data())) { cmi$abortFlight(server, missile);"), "malformed mode aborts flight");
         check(flight.contains("!tag.hasUUID(\"cmiOwner\")) { cmi$abortFlight(server, missile);"), "missing owner aborts flight");
-        check(flight.contains("found.isEmpty()") && flight.contains("!CombatServices.canEngage(server, actor, found.get())) { cmi$abortFlight(server, missile);"), "lost or unauthorized target aborts flight");
+        check(flight.contains("found.isEmpty()") && flight.contains("interceptor ? CombatServices.canNeutralize(server, actor, found.get()) : CombatServices.canEngage(server, actor, found.get())"), "interceptor flight requires neutralization authority while normal guidance retains combat authority");
         check(flight.contains("seeker.trackFov() / 2))) { cmi$abortFlight(server, missile);"), "lost FOV aborts flight");
         String war = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/mixin/missiles/IRSeekerTargetLossMixin.java"));
         int guard = war.indexOf("if (!ManagedGuidanceData.managed(");

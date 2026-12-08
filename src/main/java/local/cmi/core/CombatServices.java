@@ -51,10 +51,28 @@ public final class CombatServices {
         if(tag.hasUUID("cmiOwner"))return new Actor(tag.getUUID("cmiOwner"),tag.getString("cmiIff"),tag.hasUUID("cmiPlatform")?tag.getUUID("cmiPlatform"):null);
         return new Actor(null,"",null);
     }
-    static Actor projectileAuthor(net.minecraft.nbt.CompoundTag tag){return tag!=null&&tag.hasUUID("cmiOwner")?new Actor(tag.getUUID("cmiOwner"),tag.getString("cmiIff"),tag.hasUUID("cmiPlatform")?tag.getUUID("cmiPlatform"):null):null;}
-    static Actor projectileActor(net.minecraft.nbt.CompoundTag tag,java.util.function.Supplier<Actor> nativeOwner){
+    /**
+     * Historical attribution is accepted only in the complete shape written by CMI's launch
+     * paths. An isolated owner UUID (or malformed platform field) is not provenance.
+     * Version 1 marks new writes; the complete legacy tuple remains readable for in-flight saves.
+     */
+    public static Actor projectileAuthor(net.minecraft.nbt.CompoundTag tag){
+        if(tag==null||!tag.hasUUID("cmiOwner")||!tag.contains("cmiIff",net.minecraft.nbt.Tag.TAG_STRING)||
+                tag.contains("cmiPlatform")&&!tag.hasUUID("cmiPlatform"))return null;
+        if(tag.contains("cmiLaunchAttributionVersion")&&
+                (!tag.contains("cmiLaunchAttributionVersion",net.minecraft.nbt.Tag.TAG_INT)||tag.getInt("cmiLaunchAttributionVersion")!=1))return null;
+        return Actor.historicalLaunch(tag.getUUID("cmiOwner"),tag.getString("cmiIff"),
+                tag.hasUUID("cmiPlatform")?tag.getUUID("cmiPlatform"):null);
+    }
+    public static Actor projectileActor(net.minecraft.nbt.CompoundTag tag,java.util.function.Supplier<Actor> nativeOwner){
         Actor historical=projectileAuthor(tag);if(historical!=null)return historical;
         Actor owner=nativeOwner==null?null:nativeOwner.get();return owner==null?new Actor(null,"",null):owner;
+    }
+    /** Called only from a launch path that has already resolved the active owner. */
+    public static boolean markLaunchAttribution(net.minecraft.nbt.CompoundTag tag,ServerLevel level,Actor actor){
+        if(tag==null||!identityConfirmed(level,actor))return false;
+        tag.putInt("cmiLaunchAttributionVersion",1);
+        return true;
     }
     static Actor activeLandClaim(Actor stored){
         if(stored==null)return null;
@@ -86,7 +104,7 @@ public final class CombatServices {
         if(a==null||c==null||a.owner()==null)return Relation.UNKNOWN;
         Entity targetEntity=c.id().kind()==TargetId.Kind.ENTITY?l.getEntity(c.id().uuid()):null;
         if(targetEntity!=null&&net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(targetEntity.getType()).getNamespace().equals("minecolonies"))return Relation.FRIEND;
-        if(samePlatformFriendly(a.platform(),c.platform(),targetEntity instanceof Projectile))return Relation.FRIEND;
+        if(samePlatformFriendly(a.platform(),c.platform(),attributedProjectile(targetEntity)))return Relation.FRIEND;
         if(a.owner().equals(c.owner()))return Relation.FRIEND;
         var allegiance=Iff.Allegiance.of(l,a.owner(),"",List.of(),a.iff()==null?"":a.iff());
         if(c.id().kind()==TargetId.Kind.SABLE){var container=SubLevelContainer.getContainer(l);var s=container==null?null:container.getSubLevel(c.id().uuid());if(s!=null&&Iff.ship(l,allegiance,c.id().uuid(),s.getName(),com.mrvew.firecontrol.target.Sensor.crews(l).getOrDefault(c.id().uuid(),List.of()))==Iff.Side.FRIEND)return Relation.FRIEND;}
@@ -105,6 +123,13 @@ public final class CombatServices {
     }
     static boolean samePlatformFriendly(UUID observerPlatform,UUID targetPlatform,boolean targetProjectile){
         return !targetProjectile&&observerPlatform!=null&&observerPlatform.equals(targetPlatform);
+    }
+    /** Both vanilla projectiles and CMI's already-recognized non-Projectile munitions carry launch context. */
+    static boolean attributedProjectile(Entity entity){
+        return entity!=null&&usesProjectileAttribution(entity instanceof Projectile,projectile(entity));
+    }
+    static boolean usesProjectileAttribution(boolean nativeProjectile,boolean recognizedNonProjectileMunition){
+        return nativeProjectile||recognizedNonProjectileMunition;
     }
     /** Fresh, pairwise operational classification and combat permission for a target identity. */
     public static OperationalCore.Decision operationalDecision(ServerLevel level, Actor observer, MilitaryContact observed){
@@ -133,7 +158,7 @@ public final class CombatServices {
         boolean observerConfirmed=confirmedIdentity(level,observer);
         // Projectile platform data identifies the historical launch context, not current Sable ownership.
         boolean targetConfirmed=targetActor.owner()!=null&&
-                (targetEntity instanceof Projectile||confirmedIdentity(level,targetActor));
+                (targetActor.historicalLaunch()||confirmedIdentity(level,targetActor));
         FtbTerritoryAdapter.Territory observerTerritory=FtbTerritoryAdapter.resolve(level,contact.position(),observer.owner());
         FtbTerritoryAdapter.Territory targetTerritory=FtbTerritoryAdapter.resolve(level,contact.position(),targetActor.owner());
         boolean territoryKnown=knownTerritory(observerTerritory.status());
@@ -171,10 +196,21 @@ public final class CombatServices {
         return status==FtbTerritoryAdapter.Status.UNCLAIMED||status==FtbTerritoryAdapter.Status.CLAIMED;
     }
     private static boolean confirmedIdentity(ServerLevel level,Actor actor){
-        if(actor==null||actor.owner()==null)return false;
-        if(actor.platform()==null)return true;
-        var ownership=SableOwnershipAdapter.resolve(level,actor.platform());
-        return ownership!=null&&ownership.confirmed()&&actor.owner().equals(ownership.playerId());
+        if(actor==null)return false;
+        boolean currentOwnerConfirmed;
+        if(actor.platform()==null)currentOwnerConfirmed=true;
+        else{
+            var ownership=SableOwnershipAdapter.resolve(level,actor.platform());
+            currentOwnerConfirmed=ownership!=null&&ownership.confirmed()&&actor.owner()!=null&&actor.owner().equals(ownership.playerId());
+        }
+        return identityConfirmation(actor.owner()!=null,actor.historicalLaunch(),currentOwnerConfirmed);
+    }
+    static boolean identityConfirmation(boolean ownerPresent,boolean historicalLaunch,boolean currentPlatformOwnerConfirmed){
+        return ownerPresent&&(historicalLaunch||currentPlatformOwnerConfirmed);
+    }
+    /** Public for the scoped launch writers; active Sable actors are checked against Cleanup. */
+    public static boolean identityConfirmed(ServerLevel level,Actor actor){
+        return level!=null&&actor!=null&&actor.owner()!=null&&confirmedIdentity(level,actor);
     }
     private static boolean independentCombatProtection(ServerLevel level,Vec3 position){
         BlockPos block=FtbTerritoryAdapter.validatedBlockPos(position,level.getMinBuildHeight(),level.getMaxBuildHeight());
@@ -191,6 +227,21 @@ public final class CombatServices {
     }
     public static boolean canEngage(ServerLevel l,Actor a,MilitaryContact c){
         return operationalDecision(l,a,c).combatAuthorized();
+    }
+    /** Strict hostile combat gate for interceptors with a separate destructive-permission policy. */
+    public static boolean canEngageWithoutTerritorialDefense(ServerLevel level,Actor observer,MilitaryContact observed){
+        if(level==null||observer==null||observed==null||observed.id()==null||observed.id().kind()!=TargetId.Kind.ENTITY)return false;
+        server(level);
+        var current=resolve(level,observed.id());
+        if(current.isEmpty())return false;
+        Entity target=level.getEntity(observed.id().uuid());
+        if(target==null||!target.isAlive()||target.level()!=level||level.getEntity(target.getUUID())!=target)return false;
+        Actor targetActor=actor(level,target);
+        Relation currentRelation=relation(level,observer,current.get());
+        boolean protectedTarget=isProtectedForEntityDamage(level,observer,target);
+        return NeutralizationPolicy.allowsStrictHostileTargeting(true,identityConfirmed(level,observer),
+                targetActor.owner()!=null&&(targetActor.historicalLaunch()||identityConfirmed(level,targetActor)),
+                currentRelation,protectedTarget);
     }
     /** Strict legacy corridor gate: contextual territorial defense cannot make a hull penetrable. */
     public static boolean canEngageForTransit(ServerLevel l,Actor a,MilitaryContact c){
@@ -232,7 +283,42 @@ public final class CombatServices {
     }
     public static boolean reserve(ServerLevel l,TargetId threat,UUID interceptor,int ttl){server(l);return RESERVED.computeIfAbsent(l,k->new ReservationBook<>()).reserve(threat,interceptor,l.getGameTime(),ttl);}
     public static void release(ServerLevel l,TargetId threat,UUID interceptor){server(l);var m=RESERVED.get(l);if(m!=null)m.release(threat,interceptor);}
-    public static boolean neutralize(ServerLevel l,Actor actor,MilitaryContact contact){server(l);if(!contact.projectile()||!canEngage(l,actor,contact)||contact.id().kind()!=TargetId.Kind.ENTITY)return false;var e=l.getEntity(contact.id().uuid());if(e==null||!neutralizable(e))return false;e.discard();return true;}
+    private record NeutralizationCandidate(Entity entity,String registryId,boolean recognized,
+            boolean attackerConfirmed,boolean targetAttributed,Relation relation,boolean protectedTarget){
+        boolean authorized(){
+            return NeutralizationPolicy.authorizes(registryId,true,recognized,attackerConfirmed,
+                    targetAttributed,relation,protectedTarget);
+        }
+        boolean execute(){
+            return NeutralizationPolicy.executeIfAuthorized(registryId,true,recognized,attackerConfirmed,
+                    targetAttributed,relation,protectedTarget,entity::discard);
+        }
+    }
+    private static NeutralizationCandidate currentNeutralizationCandidate(ServerLevel level,Actor observer,MilitaryContact observed){
+        if(level==null||observer==null||observed==null||observed.id()==null||observed.id().kind()!=TargetId.Kind.ENTITY)return null;
+        server(level);
+        var current=resolve(level,observed.id());
+        if(current.isEmpty())return null;
+        Entity target=level.getEntity(observed.id().uuid());
+        if(target==null||!target.isAlive()||target.level()!=level||level.getEntity(target.getUUID())!=target)return null;
+        boolean recognized=projectile(target);
+        var key=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
+        Actor targetActor=actor(level,target);
+        boolean targetAttributed=targetActor.owner()!=null&&
+                (targetActor.historicalLaunch()||identityConfirmed(level,targetActor));
+        Relation currentRelation=relation(level,observer,current.get());
+        boolean protectedTarget=isProtectedForEntityDamage(level,observer,target);
+        return new NeutralizationCandidate(target,key==null?null:key.toString(),recognized,
+                identityConfirmed(level,observer),targetAttributed,currentRelation,protectedTarget);
+    }
+    public static boolean canNeutralize(ServerLevel level,Actor observer,MilitaryContact observed){
+        var candidate=currentNeutralizationCandidate(level,observer,observed);
+        return candidate!=null&&candidate.authorized();
+    }
+    public static boolean neutralize(ServerLevel level,Actor observer,MilitaryContact observed){
+        var candidate=currentNeutralizationCandidate(level,observer,observed);
+        return candidate!=null&&candidate.execute();
+    }
     public static void invalidateContacts(ServerLevel level){server(level);CACHE.remove(level);}
     public static void clear(){CACHE.clear();RESERVED.clear();}
 }

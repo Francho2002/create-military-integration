@@ -218,7 +218,7 @@ public final class ProjectExplosiveInterception {
                     authorization.contact().id().uuid() == null || !authorization.contact().id().uuid().equals(issued.target()) ||
                     authorization.contact().seenTick() > now || authorization.trackScannedAt() < permit.scannedAt ||
                     authorization.relation() != Relation.ENEMY || authorization.protectedTarget() ||
-                    !CombatServices.canEngage(level, actor(issued), authorization.contact())) return null;
+                    !CombatServices.canEngageWithoutTerritorialDefense(level, actor(issued), authorization.contact())) return null;
             permit.targetPosition = target.blockPosition().immutable();
             permit.interceptorPosition = interceptor.blockPosition().immutable();
             permit.cannonPosition = carrier.blockPosition().immutable();

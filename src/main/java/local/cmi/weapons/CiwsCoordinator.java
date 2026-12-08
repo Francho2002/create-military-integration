@@ -277,7 +277,8 @@ public final class CiwsCoordinator {
                 : CombatServices.resolve(level, plan.contact().id()).orElse(null);
         if (current == null || current.owner() == null || !current.projectile() || !plan.target().isAlive() ||
                 level.getEntity(selected.id()) != plan.target() || CombatServices.relation(level, actor, current) != Relation.ENEMY ||
-                !CombatServices.canEngage(level, actor, current) || !ready(level, mount, cannon, actor)) { clearLock(level, mount); return; }
+                !(peBomb ? CombatServices.canEngageWithoutTerritorialDefense(level, actor, current)
+                        : CombatServices.canNeutralize(level, actor, current)) || !ready(level, mount, cannon, actor)) { clearLock(level, mount); return; }
         if (peBomb) {
             if (ProjectExplosiveBombObservation.authorizeCiwsTargetFromRadar(level, actor,
                     binding.radar().getWorldPos(), plan.target(), now, 1, plan.scannedAt()).isEmpty()) { clearLock(level, mount); return; }
@@ -291,7 +292,8 @@ public final class CiwsCoordinator {
                         binding.radar().getWorldPos(), plan.target(), now, 1, plan.scannedAt()).isEmpty())) {
             clearLock(level, mount); return;
         }
-        if (!CombatServices.canEngage(level, actor, current) ||
+        if (!(peBomb ? CombatServices.canEngageWithoutTerritorialDefense(level, actor, current)
+                : CombatServices.canNeutralize(level, actor, current)) ||
                 !CombatServices.reserve(level, current.id(), identity, (int)Math.ceil(actual.time()) + 2)) { clearLock(level, mount); return; }
         // Reserve before entering native fireShot to prevent a second same-tick request. The void
         // native call can still reject internally; LAST_FIRE/HOLD are conservative request state.
@@ -375,9 +377,11 @@ public final class CiwsCoordinator {
             }
             if (contact == null) { MOTION.invalidate(observer, id); continue; }
             Relation relation = CombatServices.relation(level, actor, contact);
-            boolean canEngage = CombatServices.canEngage(level, actor, contact);
+            boolean authorization = peBomb
+                    ? CombatServices.canEngageWithoutTerritorialDefense(level, actor, contact)
+                    : CombatServices.canNeutralize(level, actor, contact);
             if (!CiwsPolicy.eligible(target.isAlive(), contact.projectile(), actor.owner(), contact.owner(),
-                    actor.platform(), contact.platform(), relation, canEngage)) { MOTION.invalidate(observer, id); continue; }
+                    actor.platform(), contact.platform(), relation, authorization)) { MOTION.invalidate(observer, id); continue; }
             // A physical radar snapshot can contain duplicate observations for one entity.
             // Keep the first authorized track so duplicate IDs cannot consume solver budget.
             if (!solvedTracks.add(id)) continue;
@@ -487,8 +491,11 @@ public final class CiwsCoordinator {
                 if (ProjectExplosiveCompatibility.blocksAutomaticCiws(entity) || !CombatServices.projectile(entity)) return false;
                 contact = CombatServices.resolve(level, new TargetId(TargetId.Kind.ENTITY, id)).orElse(null);
             }
+            boolean authorization = contact != null && (peBomb
+                    ? CombatServices.canEngageWithoutTerritorialDefense(level, actor, contact)
+                    : CombatServices.canNeutralize(level, actor, contact));
             if (contact == null || !CiwsPolicy.eligible(true, contact.projectile(), actor.owner(), contact.owner(), actor.platform(), contact.platform(),
-                    CombatServices.relation(level, actor, contact), CombatServices.canEngage(level, actor, contact))) return false;
+                    CombatServices.relation(level, actor, contact), authorization)) return false;
             Vec3 offset = contact.position().subtract(Vec3.atCenterOf(mount.getBlockPos())), velocity = contact.velocity();
             return finite(offset) && finite(velocity) && Double.isFinite(CiwsPolicy.approaching(offset.x, offset.y, offset.z, velocity.x, velocity.y, velocity.z));
         }

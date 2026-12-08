@@ -139,7 +139,7 @@ public final class RadarSpearImpact {
         CompoundTag c = data.getCompound(KEY);
         if (!"direct_living_base".equals(c.getString("profile")) || !"ENTITY".equals(c.getString("kind")) || !hit.getUUID().equals(c.getUUID("target"))
                 || !(hit instanceof net.minecraft.world.entity.LivingEntity) || CombatServices.projectile(hit)) return false;
-        Actor actor = new Actor(c.getUUID("owner"), c.getString("iff"),
+        Actor actor = Actor.historicalLaunch(c.getUUID("owner"), c.getString("iff"),
                 c.hasUUID("platform") ? c.getUUID("platform") : null);
         if (CombatServices.isProtected(level, actor, missile.position())
                 || CombatServices.isProtected(level, actor, hit.position())) return false;

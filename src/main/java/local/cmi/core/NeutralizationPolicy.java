@@ -5,6 +5,35 @@ public final class NeutralizationPolicy {
     private NeutralizationPolicy() {}
 
     /**
+     * Final generic neutralization gate. This intentionally excludes contextual territorial
+     * combat exceptions: a current hostile relation and an unprotected target are still required.
+     */
+    public static boolean authorizes(String registryId, boolean targetCurrent, boolean recognizedProjectile,
+            boolean attackerIdentityConfirmed, boolean targetAttributionConfirmed, Relation relation,
+            boolean protectedTarget) {
+        return targetCurrent && recognizedProjectile && allows(registryId, true) &&
+                allowsStrictHostileTargeting(targetCurrent, attackerIdentityConfirmed,
+                        targetAttributionConfirmed, relation, protectedTarget);
+    }
+
+    /** Executes the destructive action only through the same strict gate used by production. */
+    public static boolean executeIfAuthorized(String registryId, boolean targetCurrent,
+            boolean recognizedProjectile, boolean attackerIdentityConfirmed, boolean targetAttributionConfirmed,
+            Relation relation, boolean protectedTarget, Runnable action) {
+        if (action == null || !authorizes(registryId, targetCurrent, recognizedProjectile,
+                attackerIdentityConfirmed, targetAttributionConfirmed, relation, protectedTarget)) return false;
+        action.run();
+        return true;
+    }
+
+    /** Strict targeting authority used where a separate destructive-permission policy follows. */
+    public static boolean allowsStrictHostileTargeting(boolean targetCurrent, boolean attackerIdentityConfirmed,
+            boolean targetAttributionConfirmed, Relation relation, boolean protectedTarget) {
+        return targetCurrent && attackerIdentityConfirmed && targetAttributionConfirmed &&
+                relation == Relation.ENEMY && !protectedTarget;
+    }
+
+    /**
      * Preserve the pre-existing CBC/Warium whitelist for other namespaces. Every PE
      * namespace ID, including unrecognized future IDs, is governed only by the
      * explicit PE classification permission.
