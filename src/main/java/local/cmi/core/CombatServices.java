@@ -262,8 +262,10 @@ public final class CombatServices {
         // Projectile platform data identifies the historical launch context, not current Sable ownership.
         boolean targetConfirmed=targetActor.owner()!=null&&
                 (targetActor.historicalLaunch()||confirmedIdentity(level,targetActor));
-        FtbTerritoryAdapter.Territory observerTerritory=FtbTerritoryAdapter.resolve(level,contact.position(),observer.owner());
-        FtbTerritoryAdapter.Territory targetTerritory=FtbTerritoryAdapter.resolve(level,contact.position(),targetActor.owner());
+        FtbTerritoryAdapter.TerritoryPair territoryViews=FtbTerritoryAdapter.resolvePair(
+                level,contact.position(),observer.owner(),targetActor.owner());
+        FtbTerritoryAdapter.Territory observerTerritory=territoryViews.first();
+        FtbTerritoryAdapter.Territory targetTerritory=territoryViews.second();
         boolean territoryKnown=knownTerritory(observerTerritory.status());
         boolean targetInsideOwnClaim=pair!=null&&pair.available()&&!pair.contradictory()&&
                 observerTerritory.status()==FtbTerritoryAdapter.Status.CLAIMED&&
@@ -285,15 +287,18 @@ public final class CombatServices {
         boolean iffClaim=landIffClaimProtected(level,observer,contact.position(),nativeAllegiance);
         FtbTerritoryAdapter.Action action=targetEntity instanceof net.minecraft.world.entity.player.Player
                 ?FtbTerritoryAdapter.Action.PVP:FtbTerritoryAdapter.Action.GENERAL;
-        boolean ftbProtected=FtbTerritoryAdapter.isProtected(level,observer,contact.position(),action);
+        boolean ftbProtected=FtbTerritoryAdapter.isProtected(observerTerritory,observer.owner(),action);
         OperationalCore.Diplomacy diplomacy=new OperationalCore.Diplomacy(pair!=null&&pair.available(),relation,
                 pair!=null&&pair.observerDirectedHostility(),pair!=null&&pair.targetDirectedHostility(),
                 pair!=null&&pair.reciprocalWar(),pair!=null&&pair.contradictory());
-        return OperationalCore.evaluate(new OperationalCore.Evidence(targetId,true,
+        OperationalCore.Decision decision=OperationalCore.evaluate(new OperationalCore.Evidence(targetId,true,
                 new OperationalCore.Identity(observer.owner(),observer.platform(),observerConfirmed,observer.historicalLaunch()),
                 new OperationalCore.Identity(targetActor.owner(),targetActor.platform(),targetConfirmed,targetActor.historicalLaunch()),diplomacy,
                 new OperationalCore.Territory(territoryKnown,targetInsideOwnClaim,targetClaimMemberOrAlly,policy,defensiveAllowed),
                 new OperationalCore.Protection(independent,pvpBlocked,iffClaim,ftbProtected),hostileMob));
+        FtbTerritoryAdapter.notifyIncursionIfWarning(level,observerTerritory,
+                pair==null?null:pair.targetTeamId(),decision.state(),policy);
+        return decision;
     }
     private static boolean knownTerritory(FtbTerritoryAdapter.Status status){
         return status==FtbTerritoryAdapter.Status.UNCLAIMED||status==FtbTerritoryAdapter.Status.CLAIMED;
@@ -361,11 +366,28 @@ public final class CombatServices {
                 ?FtbTerritoryAdapter.Action.PVP:FtbTerritoryAdapter.Action.GENERAL;
         return isProtectedForAction(level,actor,target.position(),action,false);
     }
+    /** MineColonies and native IFF-claim protection without a duplicate FTB Chunks lookup. */
+    public static boolean isIndependentlyProtected(ServerLevel level,Actor actor,BlockPos block){
+        if(level==null||actor==null)return true;
+        try {
+            server(level);
+            if(block==null||!level.getWorldBorder().isWithinBounds(block)||!level.hasChunkAt(block))return true;
+            return independentlyProtectedAtLoadedBlock(level,actor,block);
+        } catch(RuntimeException unavailable) {
+            return true;
+        }
+    }
     private static boolean isProtectedForAction(ServerLevel level,Actor actor,Vec3 position,FtbTerritoryAdapter.Action action,boolean accreditedExplosion){
         if(level==null||actor==null||action==null)return true;
         server(level);
         BlockPos block=FtbTerritoryAdapter.validatedBlockPos(position,level.getMinBuildHeight(),level.getMaxBuildHeight());
         if(block==null||!level.getWorldBorder().isWithinBounds(block)||!level.hasChunkAt(block))return true;
+        if(independentlyProtectedAtLoadedBlock(level,actor,block))return true;
+        return action==FtbTerritoryAdapter.Action.EXPLOSION_TERRAIN
+                ?FtbTerritoryAdapter.isProtectedExplosion(level,actor,position,accreditedExplosion)
+                :FtbTerritoryAdapter.isProtected(level,actor,position,action);
+    }
+    private static boolean independentlyProtectedAtLoadedBlock(ServerLevel level,Actor actor,BlockPos block){
         boolean colonyProtected=net.neoforged.fml.ModList.get().isLoaded("minecolonies")&&
                 com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level,block);
         if(independentProtectionBlocks(colonyProtected,false))return true;
@@ -375,9 +397,7 @@ public final class CombatServices {
             if(independentProtectionBlocks(false,
                     Iff.claim(level,allegiance,new net.minecraft.world.level.ChunkPos(block))==Iff.Side.FRIEND))return true;
         }
-        return action==FtbTerritoryAdapter.Action.EXPLOSION_TERRAIN
-                ?FtbTerritoryAdapter.isProtectedExplosion(level,actor,position,accreditedExplosion)
-                :FtbTerritoryAdapter.isProtected(level,actor,position,action);
+        return false;
     }
     /** Independent CMI safeguards remain authoritative regardless of FTB territorial policy. */
     public static boolean independentProtectionBlocks(boolean mineColoniesProtected,boolean iffFriend){

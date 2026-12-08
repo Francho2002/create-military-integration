@@ -198,6 +198,35 @@ public final class FtbTerritoryRegression {
                         FtbTerritoryAdapter.validatedBlockPos(new net.minecraft.world.phys.Vec3(Double.NaN, 0, 0), -64, 320) == null &&
                         FtbTerritoryAdapter.validatedBlockPos(new net.minecraft.world.phys.Vec3(0, 320, 0), -64, 320) == null,
                 "invalid, non-finite and out-of-build-height physical positions are rejected");
+
+        UUID ownerB = id("20000000-0000-4000-8000-000000000002");
+        AtomicInteger pairLookups = new AtomicInteger();
+        AtomicReference<ClaimedChunk> pairClaim = new AtomicReference<>(claimForPlayers(
+                Level.OVERWORLD, CHUNK, TEAM_A, Set.of(OWNER_A), Set.of(), true, true));
+        FTBChunksAPI.API pairApi = api(true, pos -> {
+            pairLookups.incrementAndGet();
+            return pos.dimension().equals(Level.OVERWORLD) && pos.x() == CHUNK.x && pos.z() == CHUNK.z
+                    ? pairClaim.get() : null;
+        });
+        FtbTerritoryAdapter.lookup(pairApi, Level.OVERWORLD, CHUNK, true, OWNER_A);
+        FtbTerritoryAdapter.lookup(pairApi, Level.OVERWORLD, CHUNK, true, ownerB);
+        FtbTerritoryAdapter.lookup(pairApi, Level.OVERWORLD, CHUNK, true, OWNER_A);
+        check(pairLookups.get() == 3,
+                "the prior owner-view plus protection lookup shape requires three manager reads per decision");
+        pairLookups.set(0);
+        var pair = FtbTerritoryAdapter.lookupPair(pairApi, Level.OVERWORLD, CHUNK, true, OWNER_A, ownerB);
+        check(pairLookups.get() == 1 && pair.first().teamMember() && pair.first().ally() &&
+                        !pair.second().teamMember() && !pair.second().ally(),
+                "one FTB manager read projects accurate owner-specific views for both actors");
+        check(FtbTerritoryAdapter.isProtected(pair.first(), OWNER_A, FtbTerritoryAdapter.Action.GENERAL) &&
+                        pairLookups.get() == 1,
+                "resolved territory protection reuses the operation's FTB claim without another manager read");
+        pairClaim.set(claimForPlayers(Level.OVERWORLD, CHUNK, TEAM_C,
+                Set.of(ownerB), Set.of(), true, true));
+        var nextPair = FtbTerritoryAdapter.lookupPair(pairApi, Level.OVERWORLD, CHUNK, true, OWNER_A, ownerB);
+        check(pairLookups.get() == 2 && TEAM_C.equals(nextPair.first().teamId()) &&
+                        nextPair.second().teamMember(),
+                "a later operation reads updated claim ownership without reusing an earlier operation's snapshot");
     }
 
     private static void defensiveAuthorization() throws Exception {

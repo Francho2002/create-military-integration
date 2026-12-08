@@ -59,11 +59,29 @@ public final class FtbTerritoryAdapter {
         }
     }
 
+    /** Two actor-specific views of one already-loaded physical claim; one manager lookup. */
+    public record TerritoryPair(Territory first, Territory second) {
+        public TerritoryPair {
+            Objects.requireNonNull(first);
+            Objects.requireNonNull(second);
+        }
+    }
+
     /** Resolve only the already-loaded physical world chunk at this position. */
     public static Territory resolve(ServerLevel level, Vec3 position, UUID actorOwner) {
         if (level == null) return Territory.state(Status.INVALID_POSITION);
+        if (level.getServer() == null || !level.getServer().isSameThread())
+            return Territory.state(Status.MANAGER_UNAVAILABLE);
         BlockPos block = validatedBlockPos(position, level.getMinBuildHeight(), level.getMaxBuildHeight());
-        if (block == null || !level.getWorldBorder().isWithinBounds(block))
+        return resolve(level, block, actorOwner);
+    }
+
+    /** Resolve an already-validated physical position without changing dimensions or loading chunks. */
+    public static Territory resolve(ServerLevel level, BlockPos block, UUID actorOwner) {
+        if (level == null) return Territory.state(Status.INVALID_POSITION);
+        if (level.getServer() == null || !level.getServer().isSameThread())
+            return Territory.state(Status.MANAGER_UNAVAILABLE);
+        if (!validBlockPosition(level, block))
             return Territory.state(Status.INVALID_POSITION);
         if (!level.hasChunkAt(block)) return Territory.state(Status.CHUNK_UNLOADED);
         try {
@@ -74,45 +92,93 @@ public final class FtbTerritoryAdapter {
         }
     }
 
+    /** Resolve both owner-specific views of one physical chunk with a single FTB Chunks read. */
+    public static TerritoryPair resolvePair(ServerLevel level, Vec3 position,
+                                             UUID firstOwner, UUID secondOwner) {
+        if (level == null) return statePair(Status.INVALID_POSITION);
+        if (level.getServer() == null || !level.getServer().isSameThread())
+            return statePair(Status.MANAGER_UNAVAILABLE);
+        BlockPos block = validatedBlockPos(position, level.getMinBuildHeight(), level.getMaxBuildHeight());
+        return resolvePair(level, block, firstOwner, secondOwner);
+    }
+
+    public static TerritoryPair resolvePair(ServerLevel level, BlockPos block,
+                                             UUID firstOwner, UUID secondOwner) {
+        if (level == null || !validBlockPosition(level, block))
+            return statePair(Status.INVALID_POSITION);
+        if (level.getServer() == null || !level.getServer().isSameThread())
+            return statePair(Status.MANAGER_UNAVAILABLE);
+        if (!level.hasChunkAt(block)) return statePair(Status.CHUNK_UNLOADED);
+        try {
+            return lookupPair(FTBChunksAPI.api(), level.dimension(), new ChunkPos(block), true,
+                    firstOwner, secondOwner);
+        } catch (RuntimeException unavailable) {
+            return statePair(Status.MANAGER_UNAVAILABLE);
+        }
+    }
+
     /** Bounded, dimension-specific lookup seam; used by production and deterministic API-proxy tests. */
     static Territory lookup(FTBChunksAPI.API api, ResourceKey<Level> dimension, ChunkPos chunkPos,
                             boolean alreadyLoaded, UUID actorOwner) {
-        if (dimension == null || chunkPos == null) return Territory.state(Status.INVALID_POSITION);
-        if (!alreadyLoaded) return Territory.state(Status.CHUNK_UNLOADED);
+        return lookupPair(api, dimension, chunkPos, alreadyLoaded, actorOwner, null).first();
+    }
+
+    /** Bounded pair lookup seam, shared by combat decisions and deterministic API-proxy tests. */
+    static TerritoryPair lookupPair(FTBChunksAPI.API api, ResourceKey<Level> dimension, ChunkPos chunkPos,
+                                    boolean alreadyLoaded, UUID firstOwner, UUID secondOwner) {
+        if (dimension == null || chunkPos == null) return statePair(Status.INVALID_POSITION);
+        if (!alreadyLoaded) return statePair(Status.CHUNK_UNLOADED);
         final ClaimedChunkManager manager;
         try {
-            if (api == null || !api.isManagerLoaded()) return Territory.state(Status.MANAGER_UNAVAILABLE);
+            if (api == null || !api.isManagerLoaded()) return statePair(Status.MANAGER_UNAVAILABLE);
             manager = api.getManager();
         } catch (RuntimeException unavailable) {
-            return Territory.state(Status.MANAGER_UNAVAILABLE);
+            return statePair(Status.MANAGER_UNAVAILABLE);
         }
-        if (manager == null) return Territory.state(Status.MANAGER_UNAVAILABLE);
+        if (manager == null) return statePair(Status.MANAGER_UNAVAILABLE);
 
         ChunkDimPos expected = new ChunkDimPos(dimension, chunkPos);
         final ClaimedChunk claimed;
         try {
             claimed = manager.getChunk(expected);
         } catch (RuntimeException unavailable) {
-            return Territory.state(Status.INVALID_RECORD);
+            return statePair(Status.INVALID_RECORD);
         }
-        if (claimed == null) return Territory.state(Status.UNCLAIMED);
+        if (claimed == null) return statePair(Status.UNCLAIMED);
 
         try {
             ChunkDimPos actual = claimed.getPos();
             if (actual == null || !dimension.equals(actual.dimension()) ||
                     actual.x() != chunkPos.x || actual.z() != chunkPos.z)
-                return Territory.state(Status.INVALID_RECORD);
+                return statePair(Status.INVALID_RECORD);
             ChunkTeamData data = claimed.getTeamData();
             Team team = data == null ? null : data.getTeam();
             if (team == null || team.getId() == null || !team.isValid())
-                return Territory.state(Status.CLAIMED_IDENTITY_UNKNOWN);
-            boolean member = actorOwner != null && data.isTeamMember(actorOwner);
-            boolean ally = actorOwner != null && data.isAlly(actorOwner);
-            return new Territory(Status.CLAIMED, team.getId(), team, member, ally,
-                    data.allowPVP(), data.canExplosionsDamageTerrain());
+                return statePair(Status.CLAIMED_IDENTITY_UNKNOWN);
+            Territory first = forOwner(data, team, team.getId(), firstOwner);
+            Territory second = Objects.equals(firstOwner, secondOwner)
+                    ? first : forOwner(data, team, team.getId(), secondOwner);
+            return new TerritoryPair(first, second);
         } catch (RuntimeException unavailable) {
-            return Territory.state(Status.CLAIMED_IDENTITY_UNKNOWN);
+            return statePair(Status.CLAIMED_IDENTITY_UNKNOWN);
         }
+    }
+
+    private static Territory forOwner(ChunkTeamData data, Team team, UUID territoryTeamId, UUID owner) {
+        boolean member = owner != null && data.isTeamMember(owner);
+        boolean ally = owner != null && data.isAlly(owner);
+        return new Territory(Status.CLAIMED, territoryTeamId, team, member, ally,
+                data.allowPVP(), data.canExplosionsDamageTerrain());
+    }
+
+    private static TerritoryPair statePair(Status status) {
+        Territory state = Territory.state(status);
+        return new TerritoryPair(state, state);
+    }
+
+    private static boolean validBlockPosition(ServerLevel level, BlockPos block) {
+        return level != null && block != null && block.getY() >= level.getMinBuildHeight() &&
+                block.getY() < level.getMaxBuildHeight() && level.getWorldBorder().isWithinBounds(block);
     }
 
     /** Fails closed for any territory status or action whose authority cannot be established. */
@@ -135,9 +201,16 @@ public final class FtbTerritoryAdapter {
                     FtbDiplomacyAdapter.isReciprocalWar(actor.owner(), territory.team());
             return protectsExplosion(territory, reciprocalWar);
         }
+        return isProtected(territory, actor.owner(), action);
+    }
+
+    /** Evaluate an already-resolved FTB claim without a second FTB Chunks manager lookup. */
+    public static boolean isProtected(Territory territory, UUID actorOwner, Action action) {
+        if (territory == null || action == null) return true;
+        if (action == Action.EXPLOSION_TERRAIN) return protectsExplosion(territory, false);
         Relation relation = Relation.UNKNOWN;
-        if (territory.status() == Status.CLAIMED && actor.owner() != null) {
-            try { relation = FtbDiplomacyAdapter.resolve(actor.owner(), territory.team()); }
+        if (territory.status() == Status.CLAIMED && actorOwner != null) {
+            try { relation = FtbDiplomacyAdapter.resolve(actorOwner, territory.team()); }
             catch (RuntimeException unavailable) { relation = Relation.UNKNOWN; }
         }
         return protects(territory, relation, action, false);
@@ -250,7 +323,26 @@ public final class FtbTerritoryAdapter {
         } catch (RuntimeException ignored) {
             return;
         }
-        if (intruderTeam == null || territory.teamId() == null) return;
+        notifyIncursionTeam(level, territory, intruderTeam);
+    }
+
+    /** Existing operational consumers call this only for their freshly evaluated decision. */
+    public static void notifyIncursionIfWarning(ServerLevel level, Territory territory,
+            UUID intruderTeamId, OperationalState state,
+            FtbDiplomacyProperties.TerritorialPolicy policy) {
+        if (!warningRequired(state, policy)) return;
+        notifyIncursionTeam(level, territory, intruderTeamId);
+    }
+
+    public static boolean warningRequired(OperationalState state,
+            FtbDiplomacyProperties.TerritorialPolicy policy) {
+        return state == OperationalState.HOSTILE_INTRUDER &&
+                policy == FtbDiplomacyProperties.TerritorialPolicy.WARNING;
+    }
+
+    private static void notifyIncursionTeam(ServerLevel level, Territory territory, UUID intruderTeam) {
+        if (level == null || territory == null || territory.team() == null ||
+                intruderTeam == null || territory.teamId() == null) return;
         WarningKey key = new WarningKey(level.dimension().location().toString(), territory.teamId(), intruderTeam);
         long now = System.currentTimeMillis();
         final boolean[] send = {false};
