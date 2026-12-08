@@ -179,8 +179,13 @@ tasks.register('operationalCoreRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'local.cmi.core.OperationalCoreRegression'
 }
+tasks.register('betterTargetingIntegrationRegression', JavaExec) {
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.cmi.core.BetterTargetingIntegrationRegression'
+}
 // Regression entry points run as JavaExec above; this project has no JUnit engine.
 tasks.named('test', Test) { failOnNoDiscoveredTests = false }
-tasks.named('check') { dependsOn 'guidanceModeRegression', 'managedGuidanceNbtRegression', 'geometryIntersectionRegression', 'radarSpearModeRegression', 'radarSpearImpactRegression', 'radarSpearStructuralRegression', 'radarSpearBlastGeometryRegression', 'shotContextRegression', 'shipOwnershipRegression', 'sableOwnershipAdapterRegression', 'ftbDiplomacyRegression', 'ftbDiplomacyIntegrationRegression', 'ftbTerritoryRegression', 'ftbOperationalPolicyRegression', 'radarSpearLockRegression', 'ciwsPolicyRegression', 'mountedBlockReferenceRegression', 'ciwsMotionRegression', 'ciwsCoordinationRegression', 'projectExplosiveCompatibilityRegression', 'projectExplosiveInterceptionRegression', 'projectExplosivePermitRegression', 'operationalCoreRegression' }
+tasks.named('check') { dependsOn 'guidanceModeRegression', 'managedGuidanceNbtRegression', 'geometryIntersectionRegression', 'radarSpearModeRegression', 'radarSpearImpactRegression', 'radarSpearStructuralRegression', 'radarSpearBlastGeometryRegression', 'shotContextRegression', 'shipOwnershipRegression', 'sableOwnershipAdapterRegression', 'ftbDiplomacyRegression', 'ftbDiplomacyIntegrationRegression', 'ftbTerritoryRegression', 'ftbOperationalPolicyRegression', 'radarSpearLockRegression', 'ciwsPolicyRegression', 'mountedBlockReferenceRegression', 'ciwsMotionRegression', 'ciwsCoordinationRegression', 'projectExplosiveCompatibilityRegression', 'projectExplosiveInterceptionRegression', 'projectExplosivePermitRegression', 'operationalCoreRegression', 'betterTargetingIntegrationRegression' }
 tasks.register('forbidGameExecution') { doLast { throw new GradleException('Game execution disabled in this development project.') } }
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn 'forbidGameExecution' }

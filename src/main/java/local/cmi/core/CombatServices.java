@@ -138,23 +138,46 @@ public final class CombatServices {
         server(l);
         FtbDiplomacyAdapter.PairAssessment pair = a != null && c != null && a.owner() != null && c.owner() != null
                 ? FtbDiplomacyAdapter.assessPair(a.owner(), c.owner()) : null;
-        return relation(l, a, c, pair);
+        return relation(l, a, c, pair, null, null);
+    }
+    /**
+     * Resolves Better Targeting contacts with the computer's complete native IFF context.
+     * The supplied Allegiance is evidence only when its owner matches the confirmed CMI actor;
+     * Iff.Side.ENEMY is never consumed as authorization.
+     */
+    public static Relation relation(ServerLevel level, Actor actor, MilitaryContact contact,
+            Iff.Allegiance nativeAllegiance,
+            Map<UUID, List<net.minecraft.server.level.ServerPlayer>> crewsBySublevel) {
+        server(level);
+        if (!nativeAllegianceMatches(actor, nativeAllegiance)) return Relation.UNKNOWN;
+        FtbDiplomacyAdapter.PairAssessment pair = actor != null && contact != null && actor.owner() != null && contact.owner() != null
+                ? FtbDiplomacyAdapter.assessPair(actor.owner(), contact.owner()) : null;
+        return relation(level, actor, contact, pair, nativeAllegiance, crewsBySublevel);
     }
     private static Relation relation(ServerLevel l,Actor a,MilitaryContact c,
-                                     FtbDiplomacyAdapter.PairAssessment pair){
+                                     FtbDiplomacyAdapter.PairAssessment pair,
+                                     Iff.Allegiance nativeAllegiance,
+                                     Map<UUID, List<net.minecraft.server.level.ServerPlayer>> crewsBySublevel){
         if(a==null||c==null||a.owner()==null)return Relation.UNKNOWN;
+        Iff.Allegiance allegiance = nativeAllegiance == null
+                ? Iff.Allegiance.of(l,a.owner(),"",List.of(),a.iff()==null?"":a.iff())
+                : nativeAllegiance;
+        if (!nativeAllegianceMatches(a, allegiance)) return Relation.UNKNOWN;
         Entity targetEntity=c.id().kind()==TargetId.Kind.ENTITY?l.getEntity(c.id().uuid()):null;
         if(targetEntity!=null&&net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(targetEntity.getType()).getNamespace().equals("minecolonies"))return Relation.FRIEND;
         boolean targetProjectile=attributedProjectile(targetEntity);
         Actor targetActor=targetProjectile?actor(l,targetEntity):new Actor(c.owner(),"",c.platform());
         if(samePlatformFriendly(a,targetActor,targetProjectile))return Relation.FRIEND;
         if(a.owner().equals(c.owner()))return Relation.FRIEND;
-        var allegiance=Iff.Allegiance.of(l,a.owner(),"",List.of(),a.iff()==null?"":a.iff());
-        if(c.id().kind()==TargetId.Kind.SABLE){var container=SubLevelContainer.getContainer(l);var s=container==null?null:container.getSubLevel(c.id().uuid());if(s!=null&&Iff.ship(l,allegiance,c.id().uuid(),s.getName(),com.mrvew.firecontrol.target.Sensor.crews(l).getOrDefault(c.id().uuid(),List.of()))==Iff.Side.FRIEND)return Relation.FRIEND;}
+        if(c.id().kind()==TargetId.Kind.SABLE){var container=SubLevelContainer.getContainer(l);var s=container==null?null:container.getSubLevel(c.id().uuid());if(s!=null){var crews=crewsBySublevel==null?com.mrvew.firecontrol.target.Sensor.crews(l):crewsBySublevel;if(Iff.ship(l,allegiance,c.id().uuid(),s.getName(),crews.getOrDefault(c.id().uuid(),List.of()))==Iff.Side.FRIEND)return Relation.FRIEND;}}
         if(c.owner()!=null)return resolveKnownOwnerRelation(a.owner(),c.owner(),Iff.playerId(l,allegiance,c.owner())==Iff.Side.FRIEND,
                 pair==null?Relation.UNKNOWN:pair.observerRelation());
         if(c.id().kind()==TargetId.Kind.ENTITY&&l.getEntity(c.id().uuid()) instanceof Enemy)return Relation.ENEMY;
         return Relation.UNKNOWN;
+    }
+    public static boolean nativeAllegianceMatches(Actor actor, Iff.Allegiance allegiance) {
+        return actor != null && actor.owner() != null && allegiance != null &&
+                actor.owner().equals(allegiance.owner());
     }
     /** Native allied IFF remains a friend signal; only FTB/CMI diplomacy may establish directed hostility. */
     static Relation resolveKnownOwnerRelation(UUID observerOwner, UUID targetOwner, boolean nativeIffFriend,
@@ -188,8 +211,15 @@ public final class CombatServices {
         return operationalDecision(level, observer, observed==null?null:observed.id());
     }
     public static OperationalCore.Decision operationalDecision(ServerLevel level, Actor observer, TargetId targetId){
+        return operationalDecision(level, observer, targetId, null, null);
+    }
+    /** Fresh pairwise authorization using Better Targeting's full native IFF evidence. */
+    public static OperationalCore.Decision operationalDecision(ServerLevel level, Actor observer, TargetId targetId,
+            Iff.Allegiance nativeAllegiance,
+            Map<UUID, List<net.minecraft.server.level.ServerPlayer>> crewsBySublevel){
         if(level==null||observer==null||targetId==null||targetId.uuid()==null)return OperationalCore.evaluate(null);
         server(level);
+        if(nativeAllegiance!=null&&!nativeAllegianceMatches(observer,nativeAllegiance))return OperationalCore.evaluate(null);
         var current=resolve(level,targetId);
         if(current.isEmpty())return OperationalCore.evaluate(new OperationalCore.Evidence(targetId,false,
                 new OperationalCore.Identity(observer.owner(),observer.platform(),confirmedIdentity(level,observer),observer.historicalLaunch()),
@@ -205,7 +235,7 @@ public final class CombatServices {
         }else targetActor=new Actor(contact.owner(),"",contact.platform());
         FtbDiplomacyAdapter.PairAssessment pair=observer.owner()!=null&&targetActor.owner()!=null
                 ?FtbDiplomacyAdapter.assessPair(observer.owner(),targetActor.owner()):null;
-        Relation relation=relation(level,observer,contact,pair);
+        Relation relation=relation(level,observer,contact,pair,nativeAllegiance,crewsBySublevel);
         boolean hostileMob=targetEntity instanceof Enemy&&targetActor.owner()==null;
         boolean observerConfirmed=confirmedIdentity(level,observer);
         // Projectile platform data identifies the historical launch context, not current Sable ownership.
@@ -231,7 +261,7 @@ public final class CombatServices {
         boolean independent=independentCombatProtection(level,contact.position());
         boolean pvpBlocked=targetEntity instanceof net.minecraft.world.entity.player.Player&&
                 targetTerritory.status()==FtbTerritoryAdapter.Status.CLAIMED&&!targetTerritory.allowPvp();
-        boolean iffClaim=landIffClaimProtected(level,observer,contact.position());
+        boolean iffClaim=landIffClaimProtected(level,observer,contact.position(),nativeAllegiance);
         FtbTerritoryAdapter.Action action=targetEntity instanceof net.minecraft.world.entity.player.Player
                 ?FtbTerritoryAdapter.Action.PVP:FtbTerritoryAdapter.Action.GENERAL;
         boolean ftbProtected=FtbTerritoryAdapter.isProtected(level,observer,contact.position(),action);
@@ -266,11 +296,14 @@ public final class CombatServices {
         return net.neoforged.fml.ModList.get().isLoaded("minecolonies")&&
                 com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level,block);
     }
-    private static boolean landIffClaimProtected(ServerLevel level,Actor actor,Vec3 position){
+    private static boolean landIffClaimProtected(ServerLevel level,Actor actor,Vec3 position,Iff.Allegiance nativeAllegiance){
         if(actor==null||actor.owner()==null)return false;
         BlockPos block=FtbTerritoryAdapter.validatedBlockPos(position,level.getMinBuildHeight(),level.getMaxBuildHeight());
         if(block==null)return true;
-        var allegiance=Iff.Allegiance.of(level,actor.owner(),"",List.of(),actor.iff()==null?"":actor.iff());
+        if(nativeAllegiance!=null&&!nativeAllegianceMatches(actor,nativeAllegiance))return true;
+        var allegiance=nativeAllegiance==null
+                ?Iff.Allegiance.of(level,actor.owner(),"",List.of(),actor.iff()==null?"":actor.iff())
+                :nativeAllegiance;
         return Iff.claim(level,allegiance,new net.minecraft.world.level.ChunkPos(block))==Iff.Side.FRIEND;
     }
     public static boolean canEngage(ServerLevel l,Actor a,MilitaryContact c){

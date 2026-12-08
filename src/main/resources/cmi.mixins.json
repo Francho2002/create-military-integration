@@ -32,6 +32,7 @@
     "safety.CompactTickMixin",
     "safety.CiwsFireGuardMixin",
     "safety.ComputerTargetAccess",
+    "safety.BetterTargetingSelectionMixin",
     "safety.TargetAuthorizationMixin",
     "safety.NativeFireGuardMixin",
     "safety.ShotOwnershipMixin"
