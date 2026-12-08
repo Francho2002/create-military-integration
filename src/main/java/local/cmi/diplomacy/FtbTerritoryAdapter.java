@@ -183,6 +183,23 @@ public final class FtbTerritoryAdapter {
                 confirmedIdentity, ownEffectiveTeam, intruderRelation, incomingHostility, policy);
     }
 
+    /**
+     * Reuses the same defensive policy after CombatServices has resolved the current target and
+     * pair facts once. This overload performs no world lookup and cannot authorize structural damage.
+     */
+    public static boolean allowsDefensiveCombat(Territory defenderView, Territory intruderView,
+                                                Actor defender, Actor hostile, boolean confirmedIdentity,
+                                                FtbDiplomacyAdapter.PairAssessment pair,
+                                                FtbDiplomacyProperties.TerritorialPolicy policy) {
+        if (defender == null || hostile == null || defender.owner() == null || hostile.owner() == null ||
+                pair == null || !pair.available() || pair.contradictory()) return false;
+        boolean ownEffectiveTeam = defenderView != null && defenderView.status() == Status.CLAIMED &&
+                pair.observerTeamId() != null && pair.observerTeamId().equals(defenderView.teamId());
+        return defensiveCombatDecision(defenderView, intruderView, defender.owner(), hostile.owner(),
+                confirmedIdentity, ownEffectiveTeam, pair.targetRelation(),
+                pair.targetDirectedHostility(), policy);
+    }
+
     /** Classifies an actor relative to the physical claimed territory it currently occupies. */
     public static OperationalState classifyOperational(ServerLevel level, Actor actor, Vec3 physicalPosition) {
         if (level == null || actor == null || actor.owner() == null || level.getServer() == null ||

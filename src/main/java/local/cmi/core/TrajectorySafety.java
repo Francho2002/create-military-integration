@@ -55,7 +55,7 @@ public final class TrajectorySafety {
                 try { divisions = PlotGeometryBounds.subdivisions(a.x, a.y, a.z, b.x, b.y, b.z); }
                 catch (IllegalArgumentException ex) { return false; }
                 var contact = CombatServices.resolve(level, new TargetId(TargetId.Kind.SABLE, ship.getUniqueId()));
-                boolean enemy = contact.isPresent() && CombatServices.canEngage(level, actor, contact.get());
+                boolean enemy = contact.isPresent() && CombatServices.canEngageForTransit(level, actor, contact.get());
                 for (int segment = 0; segment < divisions; segment++) {
                   Vec3 start = a.lerp(b, (double)segment / divisions);
                   Vec3 end = a.lerp(b, (double)(segment + 1) / divisions);

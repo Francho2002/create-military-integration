@@ -14,7 +14,9 @@ import local.cmi.core.Actor;
 import local.cmi.core.CmiData;
 import local.cmi.core.DiplomacyProductionTestAccess;
 import local.cmi.core.NeutralizationPolicy;
+import local.cmi.core.OperationalCore;
 import local.cmi.core.Relation;
+import local.cmi.core.TargetId;
 import local.cmi.DiplomacyCommandTestAccess;
 import local.cmi.client.diplomacy.DiplomacyUiTestAccess;
 import local.cmi.diplomacy.network.FtbDiplomacyPayloads;
@@ -287,13 +289,12 @@ public final class FtbDiplomacyIntegrationRegression {
         check(!NeutralizationPolicy.allows("projectexplosive:unlisted_future_bomb", true) &&
                         !NeutralizationPolicy.allows("projectexplosive:small_bomb", true),
                 "diplomacy integration does not grant new neutralization permissions");
-        check(DiplomacyProductionTestAccess.engagementDecision(Relation.ENEMY, () -> false),
-                "unprotected enemy contacts continue through the production engagement gate");
-        check(!DiplomacyProductionTestAccess.engagementDecision(Relation.ENEMY, () -> true),
-                "territorial protection blocks an otherwise hostile engagement");
-        check(!DiplomacyProductionTestAccess.engagementDecision(Relation.FRIEND, () -> {
-                    throw new AssertionError("protected-target lookup must not run for a friend");
-                }), "protected-target lookup remains short-circuited for non-enemies");
+        check(combatDecision(Relation.ENEMY, false).combatAuthorized(),
+                "unprotected one-way hostile contacts use the common production combat gate");
+        check(!combatDecision(Relation.ENEMY, true).combatAuthorized(),
+                "independent protection blocks an otherwise hostile engagement");
+        check(!combatDecision(Relation.FRIEND, false).combatAuthorized(),
+                "accredited allies remain denied by the common production combat gate");
 
         check(FtbDiplomacyService.Operation.fromWire(99) == null,
                 "unknown wire operation IDs are rejected");
@@ -304,8 +305,10 @@ public final class FtbDiplomacyIntegrationRegression {
                 "the production-registered Brigadier dispatcher omits both legacy hostility commands");
         String adapterSource = Files.readString(Path.of("src/main/java/local/cmi/diplomacy/FtbDiplomacyAdapter.java"));
         check(adapterSource.contains("getTeamForPlayerID(owner)") && !adapterSource.contains("getPlayerTeamForPlayerID") &&
-                        adapterSource.contains("manager.getTeams()"),
-                "production resolves effective FTB teams and the bulk adapter takes one team-list snapshot");
+                        adapterSource.contains("assessPair") && adapterSource.contains("getTeamByID"),
+                "production resolves effective FTB teams and uses direct current-team lookups for combat pairs");
+        check(Files.readString(Path.of("src/main/java/local/cmi/diplomacy/FtbDiplomacyService.java")).contains("manager.getTeams()"),
+                "the bulk diplomacy snapshot still takes one team-list snapshot");
         String serviceSource = Files.readString(Path.of("src/main/java/local/cmi/diplomacy/FtbDiplomacyService.java"));
         check(serviceSource.contains("syncOnePropertyToTeam(FtbDiplomacyProperties.ALLIED_TEAMS") &&
                         serviceSource.contains("syncOnePropertyToTeam(FtbDiplomacyProperties.HOSTILE_TEAMS"),
@@ -315,6 +318,18 @@ public final class FtbDiplomacyIntegrationRegression {
                 "service reads and changes only the two registered FTB diplomatic properties");
 
         System.out.println("FTB diplomacy integration regression passed: " + assertions + " deterministic assertions");
+    }
+
+    private static OperationalCore.Decision combatDecision(Relation relation, boolean independentProtection) {
+        return OperationalCore.evaluate(new OperationalCore.Evidence(
+                new TargetId(TargetId.Kind.ENTITY, OWNER_B), true,
+                new OperationalCore.Identity(OWNER_A, null, true),
+                new OperationalCore.Identity(OWNER_B, null, true),
+                new OperationalCore.Diplomacy(true, relation, relation == Relation.ENEMY,
+                        false, false, false),
+                new OperationalCore.Territory(true, false, false,
+                        FtbDiplomacyProperties.TerritorialPolicy.WARNING, false),
+                new OperationalCore.Protection(independentProtection, false, false, false), false));
     }
 
     private static FtbDiplomacyAdapter.TeamSnapshot team(UUID id, Set<UUID> allies, Set<UUID> hostile, boolean nativeAlly) {

@@ -135,8 +135,9 @@ public final class FtbDiplomacyRegression {
         check(adapterSource.contains("getTeamForPlayerID(owner)") && !adapterSource.contains("getPlayerTeamForPlayerID"),
                 "production always resolves the effective team rather than a personal team");
         check(adapterSource.contains("getTeamByID(mapped.getId())") && adapterSource.contains("arePlayersInSameTeam") &&
-                        adapterSource.contains("getTeams()") && adapterSource.contains("getRankForPlayer(otherOwner) == TeamRank.ALLY"),
-                "production validates current FTB teams and uses its public membership and rank APIs");
+                        adapterSource.contains("getRankForPlayer(otherOwner) == TeamRank.ALLY") &&
+                        adapterSource.contains("assessPair") && adapterSource.contains("getTeamByID(id)"),
+                "production validates current FTB teams with direct IDs and its public membership and rank APIs");
         check(!adapterSource.contains("TeamRank.ENEMY"),
                 "production never interprets an individual ENEMY rank as team-wide war");
         check(!adapterSource.contains("getName()") && modSource.contains("FtbDiplomacyProperties.register()"),
@@ -145,9 +146,9 @@ public final class FtbDiplomacyRegression {
         check(propertiesSource.contains("team.setProperty(ALLIED_TEAMS, values.allied())") &&
                         propertiesSource.contains("team.setProperty(HOSTILE_TEAMS, values.hostile())"),
                 "validated diplomacy values are persisted via FTB Team.setProperty");
-        check(Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java")).contains("FtbDiplomacyAdapter.resolve(") &&
+        check(Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java")).contains("FtbDiplomacyAdapter.assessPair(") &&
                         !modSource.contains("hostileuuid"),
-                "active CombatServices now uses the approved adapter and the legacy hostility command is absent");
+                "active CombatServices uses current pairwise FTB facts and the legacy hostility command is absent");
 
         System.out.println("FTB diplomacy regression passed: " + assertions + " deterministic assertions");
     }

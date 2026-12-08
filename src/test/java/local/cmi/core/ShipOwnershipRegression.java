@@ -26,7 +26,7 @@ public final class ShipOwnershipRegression {
         check(commands.contains("Commands.literal(\"relation\")"),"read-only relation diagnostic registered");
         check(commands.contains("SableOwnershipAdapter.mayClaimBlock")&&commands.contains("/cmi claim only applies to world blocks"),"claim refuses Sable sublevels but retains land path");
         check(combat.contains("SableOwnershipAdapter.resolve(level,subLevelId)"),"block component authority resolves through Sable Cleanup");
-        check(combat.contains("Iff.playerId(l,allegiance,c.owner())==Iff.Side.FRIEND")&&combat.contains("FtbDiplomacyAdapter.resolve(a.owner(),c.owner())"),"native IFF friendship and FTB diplomacy resolve known owners");
+        check(combat.contains("Iff.playerId(l,allegiance,c.owner())==Iff.Side.FRIEND")&&combat.contains("FtbDiplomacyAdapter.assessPair(a.owner(), c.owner())"),"native IFF friendship and current FTB pair facts resolve known owners");
         System.out.println("Ship ownership policy regression checks passed");
     }
 }

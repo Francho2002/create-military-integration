@@ -263,8 +263,9 @@ public final class FtbTerritoryRegression {
         String combat = Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
         check(!adapter.contains("setProperty(") && !territory.contains("setProperty("),
                 "contextual defense reads current diplomacy and creates no persistent declaration");
-        check(!combat.contains("allowsDefensiveCombat("),
-                "the contextual contract does not globally alter canEngage or Relation before weapon-specific cycles");
+        check(combat.contains("allowsDefensiveCombat(") && combat.contains("OperationalCore.evaluate") &&
+                        !combat.contains("setProperty("),
+                "the operational gate reuses contextual defense per current target without persisting diplomacy");
     }
 
     private static void scopeCleanup() {

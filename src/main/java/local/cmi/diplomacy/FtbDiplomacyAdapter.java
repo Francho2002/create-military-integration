@@ -14,14 +14,52 @@ public final class FtbDiplomacyAdapter {
     private FtbDiplomacyAdapter() {}
 
     public static Relation resolve(UUID observerOwner, UUID targetOwner) {
-        if (observerOwner == null || targetOwner == null) return Relation.UNKNOWN;
-        if (observerOwner.equals(targetOwner)) return Relation.FRIEND;
-        FTBTeamsAPI.API api = FTBTeamsAPI.api();
-        if (api == null || !api.isManagerLoaded()) return Relation.UNKNOWN;
-        TeamManager manager = api.getManager();
-        if (manager == null) return Relation.UNKNOWN;
-        Set<UUID> existingTeams = FtbDiplomacyProperties.validTeamIds(manager.getTeams());
-        return resolve(observerOwner, targetOwner, manager, existingTeams);
+        return assessPair(observerOwner, targetOwner).observerRelation();
+    }
+
+    /**
+     * Fresh read-only diplomacy facts for one owner pair. Direct FTB ID lookups avoid rebuilding
+     * the complete team list for a combat decision; declarations are normalized only against
+     * these two current team IDs.
+     */
+    public static PairAssessment assessPair(UUID observerOwner, UUID targetOwner) {
+        if (observerOwner == null || targetOwner == null) return PairAssessment.unavailable();
+        if (observerOwner.equals(targetOwner))
+            return new PairAssessment(true, null, null, Relation.FRIEND, Relation.FRIEND,
+                    false, false, false, true, false);
+        try {
+            FTBTeamsAPI.API api = FTBTeamsAPI.api();
+            if (api == null || !api.isManagerLoaded()) return PairAssessment.unavailable();
+            TeamManager manager = api.getManager();
+            if (manager == null) return PairAssessment.unavailable();
+            Team observer = effectiveTeam(manager, observerOwner);
+            Team target = effectiveTeam(manager, targetOwner);
+            if (observer == null || target == null) return PairAssessment.unavailable();
+
+            boolean sameEffectiveTeam = observer.getId().equals(target.getId()) ||
+                    manager.arePlayersInSameTeam(observerOwner, targetOwner);
+            if (sameEffectiveTeam)
+                return new PairAssessment(true, observer.getId(), target.getId(), Relation.FRIEND,
+                        Relation.FRIEND, false, false, false, true, false);
+
+            Set<UUID> relevantTeams = Set.of(observer.getId(), target.getId());
+            TeamSnapshot observerSnapshot = snapshot(observer, targetOwner, manager, relevantTeams);
+            TeamSnapshot targetSnapshot = snapshot(target, observerOwner, manager, relevantTeams);
+            Relation observerRelation = resolveSnapshots(observerOwner, targetOwner, true, false,
+                    observerSnapshot, targetSnapshot, relevantTeams);
+            Relation targetRelation = resolveTeamRelations(target.getId(), observer.getId(),
+                    targetSnapshot, observerSnapshot);
+            boolean observerHostility = hasDirectedHostility(observer.getId(), target.getId(),
+                    observerSnapshot, targetSnapshot);
+            boolean targetHostility = hasDirectedHostility(target.getId(), observer.getId(),
+                    targetSnapshot, observerSnapshot);
+            boolean war = isReciprocalWar(observer.getId(), target.getId(), observerSnapshot, targetSnapshot);
+            return new PairAssessment(true, observer.getId(), target.getId(), observerRelation, targetRelation,
+                    observerHostility, targetHostility, war, false,
+                    contradictoryPair(observer.getId(), target.getId(), observerSnapshot, targetSnapshot));
+        } catch (RuntimeException unavailable) {
+            return PairAssessment.unavailable();
+        }
     }
 
     /** Resolve against the stable FTB team that owns a claim, never by substituting its current leader. */
@@ -32,10 +70,11 @@ public final class FtbDiplomacyAdapter {
         if (api == null || !api.isManagerLoaded()) return Relation.UNKNOWN;
         TeamManager manager = api.getManager();
         if (manager == null) return Relation.UNKNOWN;
-        Set<UUID> existingTeams = FtbDiplomacyProperties.validTeamIds(manager.getTeams());
         Team observer = effectiveTeam(manager, observerOwner);
         Team target = currentTeam(manager, territorialTeam.getId());
-        if (observer == null || target == null || !existingTeams.contains(observer.getId())) return Relation.UNKNOWN;
+        if (observer == null || target == null) return Relation.UNKNOWN;
+        if (observer.getId().equals(target.getId())) return Relation.FRIEND;
+        Set<UUID> existingTeams = Set.of(observer.getId(), target.getId());
 
         FtbDiplomacyProperties.Declarations ours = FtbDiplomacyProperties.read(observer, manager, existingTeams);
         FtbDiplomacyProperties.Declarations theirs = FtbDiplomacyProperties.read(target, manager, existingTeams);
@@ -278,6 +317,31 @@ public final class FtbDiplomacyAdapter {
         if (observerAlliesTarget && targetAlliesObserver) return Relation.FRIEND;
         if (observerHostileTarget) return Relation.ENEMY;
         return Relation.NEUTRAL;
+    }
+
+    private static boolean contradictoryPair(UUID observerTeamId, UUID targetTeamId,
+                                             TeamSnapshot observer, TeamSnapshot target) {
+        if (observerTeamId == null || targetTeamId == null || observer == null || target == null) return true;
+        boolean explicit = observer.contradictory().contains(targetTeamId) ||
+                target.contradictory().contains(observerTeamId);
+        boolean allied = observer.allied().contains(targetTeamId) || target.allied().contains(observerTeamId);
+        boolean hostile = observer.hostile().contains(targetTeamId) || target.hostile().contains(observerTeamId);
+        return explicit || (allied && hostile);
+    }
+
+    public record PairAssessment(boolean available, UUID observerTeamId, UUID targetTeamId,
+                                 Relation observerRelation, Relation targetRelation,
+                                 boolean observerDirectedHostility, boolean targetDirectedHostility,
+                                 boolean reciprocalWar, boolean sameEffectiveTeam, boolean contradictory) {
+        public PairAssessment {
+            observerRelation = observerRelation == null ? Relation.UNKNOWN : observerRelation;
+            targetRelation = targetRelation == null ? Relation.UNKNOWN : targetRelation;
+        }
+
+        static PairAssessment unavailable() {
+            return new PairAssessment(false, null, null, Relation.UNKNOWN, Relation.UNKNOWN,
+                    false, false, false, false, false);
+        }
     }
 
     record TeamSnapshot(UUID teamId, boolean valid, Set<UUID> allied, Set<UUID> hostile,

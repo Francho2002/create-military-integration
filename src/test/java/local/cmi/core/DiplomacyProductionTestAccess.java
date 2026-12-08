@@ -3,7 +3,6 @@ package local.cmi.core;
 import java.util.function.Supplier;
 import net.minecraft.nbt.CompoundTag;
 import java.util.UUID;
-import java.util.function.BooleanSupplier;
 
 /** Test-only bridge to package-private production attribution; no mock behavior is introduced. */
 public final class DiplomacyProductionTestAccess {
@@ -13,8 +12,5 @@ public final class DiplomacyProductionTestAccess {
     }
     public static Relation resolveKnownOwnerRelation(UUID observer, UUID target, boolean nativeIffFriend, Relation diplomacy) {
         return CombatServices.resolveKnownOwnerRelation(observer, target, nativeIffFriend, diplomacy);
-    }
-    public static boolean engagementDecision(Relation relation, BooleanSupplier protectedTarget) {
-        return CombatServices.engagementDecision(relation, protectedTarget);
     }
 }
