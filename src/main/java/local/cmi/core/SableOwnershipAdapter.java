@@ -51,6 +51,14 @@ public final class SableOwnershipAdapter {
         return new Actor(authorizedOwner, "", subLevelId);
     }
 
+    /** Adds a block's native IFF only when that block independently identifies the confirmed vehicle owner. */
+    public static Actor actorWithNativeIff(UUID subLevelId, Resolution resolution, UUID componentOwner, String nativeIff) {
+        Actor vehicle = actor(subLevelId, resolution);
+        if (vehicle.owner() == null) return vehicle;
+        if (componentOwner == null || !vehicle.owner().equals(componentOwner)) return new Actor(null, "", subLevelId);
+        return new Actor(vehicle.owner(), nativeIff == null ? "" : nativeIff, subLevelId);
+    }
+
     public static boolean mayClaimBlock(boolean belongsToSableSubLevel) {
         return !belongsToSableSubLevel;
     }

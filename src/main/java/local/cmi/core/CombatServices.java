@@ -22,8 +22,14 @@ public final class CombatServices {
     public static Actor actor(ServerLevel level,BlockPos pos){
         server(level);
         UUID subLevelId=platform(level,pos);
-        if(subLevelId!=null)return SableOwnershipAdapter.actor(subLevelId,SableOwnershipAdapter.resolve(level,subLevelId));
-        var claimed=CmiData.get(level).claim(pos);if(claimed!=null)return claimed;
+        if(subLevelId!=null){
+            var ownership=SableOwnershipAdapter.resolve(level,subLevelId);
+            var block=level.getBlockEntity(pos);
+            if(block instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer)
+                return SableOwnershipAdapter.actorWithNativeIff(subLevelId,ownership,computer.owner(),computer.iffCode());
+            return SableOwnershipAdapter.actor(subLevelId,ownership);
+        }
+        var claimed=CmiData.get(level).claim(pos);if(claimed!=null)return activeLandClaim(claimed);
         var be=level.getBlockEntity(pos);
         if(be!=null&&be.getPersistentData().hasUUID("cmiOwner")){var t=be.getPersistentData();return new Actor(t.getUUID("cmiOwner"),t.getString("cmiIff"),null);}
         if(be instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer)return new Actor(computer.owner(),computer.iffCode(),null);
@@ -33,11 +39,8 @@ public final class CombatServices {
     private static UUID platform(ServerLevel level,BlockPos p){var s=Ships.containing(level,p);return s==null?null:s.getUniqueId();}
     public static Actor actor(ServerLevel level,Entity e){
         server(level);var tag=e.getPersistentData();
-        if(projectile(e)){
-            Actor historical=projectileAuthor(tag);if(historical!=null)return historical;
-            if(e instanceof Projectile p&&p.getOwner()!=null)return actor(level,p.getOwner());
-            return new Actor(null,"",null);
-        }
+        if(e instanceof Projectile p)return projectileActor(tag,()->p.getOwner()==null?null:actor(level,p.getOwner()));
+        if(projectile(e))return projectileActor(tag,()->null);
         if(e instanceof net.minecraft.world.entity.player.Player)return new Actor(e.getUUID(),"",null);
         var subLevel=Sable.HELPER.getTrackingOrVehicleSubLevel(e);
         if(subLevel!=null){UUID id=subLevel.getUniqueId();return SableOwnershipAdapter.actor(id,SableOwnershipAdapter.resolve(level,id));}
@@ -46,6 +49,14 @@ public final class CombatServices {
         return new Actor(null,"",null);
     }
     static Actor projectileAuthor(net.minecraft.nbt.CompoundTag tag){return tag!=null&&tag.hasUUID("cmiOwner")?new Actor(tag.getUUID("cmiOwner"),tag.getString("cmiIff"),tag.hasUUID("cmiPlatform")?tag.getUUID("cmiPlatform"):null):null;}
+    static Actor projectileActor(net.minecraft.nbt.CompoundTag tag,java.util.function.Supplier<Actor> nativeOwner){
+        Actor historical=projectileAuthor(tag);if(historical!=null)return historical;
+        Actor owner=nativeOwner==null?null:nativeOwner.get();return owner==null?new Actor(null,"",null):owner;
+    }
+    static Actor activeLandClaim(Actor stored){
+        if(stored==null)return null;
+        return stored.platform()==null?stored:new Actor(null,"",stored.platform());
+    }
     public static boolean projectile(Entity e){
         if(e instanceof rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile||e instanceof riftyboi.cbcmodernwarfare.munitions.contraptions.MunitionsPhysicsContraptionEntity)return true;
         if(!(e instanceof Projectile))return false;

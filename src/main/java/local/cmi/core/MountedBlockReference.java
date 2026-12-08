@@ -87,7 +87,10 @@ public record MountedBlockReference(Space space, ResourceLocation dimension, UUI
         if (resolved.isEmpty()) return new Actor(null, "", space == Space.SABLE ? shipUuid : null);
         if (space == Space.WORLD) return CombatServices.actor(resolved.get().level(), resolved.get().storedPosition());
         ServerLevel level = resolved.get().level();
-        return SableOwnershipAdapter.actor(shipUuid, SableOwnershipAdapter.resolve(level, shipUuid));
+        var ownership = SableOwnershipAdapter.resolve(level, shipUuid);
+        if (resolved.get().blockEntity() instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer)
+            return SableOwnershipAdapter.actorWithNativeIff(shipUuid, ownership, computer.owner(), computer.iffCode());
+        return SableOwnershipAdapter.actor(shipUuid, ownership);
     }
 
     /** Transforms the center of a stored plot block through the ship's live pose; CMI-local coordinates must be translated first. */

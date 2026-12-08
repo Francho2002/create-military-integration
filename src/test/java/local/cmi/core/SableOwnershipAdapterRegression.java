@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -63,16 +64,60 @@ public final class SableOwnershipAdapterRegression {
         CompoundTag afterClaim = oldData.save(new CompoundTag(), null);
         check(ownerA.equals(((CompoundTag) afterClaim.getList("ships", 10).get(0)).getUUID("owner")),
                 "claim does not rewrite preserved historical ship records");
+        BlockPos reusedPosition = new BlockPos(3, 70, 8);
+        Actor historicalSableClaim = CmiData.load(afterClaim, null).claim(reusedPosition);
+        Actor afterSublevelRemoval = CombatServices.activeLandClaim(historicalSableClaim);
+        check(afterSublevelRemoval.owner() == null && "".equals(afterSublevelRemoval.iff()) && ship.equals(afterSublevelRemoval.platform()),
+                "a preserved Sable claim cannot regain authority when its sublevel is absent or its position is reused");
+        Actor terrestrialClaim = new Actor(ownerB, "land-iff", null);
+        check(CombatServices.activeLandClaim(terrestrialClaim) == terrestrialClaim,
+                "historical terrestrial claims retain their existing owner and IFF behavior");
         check(SableOwnershipAdapter.mayClaimBlock(false), "terrestrial CMI claim remains allowed");
         check(!SableOwnershipAdapter.mayClaimBlock(true), "CMI claim cannot assign a Sable sublevel owner");
+
+        Actor nativeProjectileOwner = new Actor(ownerB, "", null);
+        Actor unlistedProjectile = CombatServices.projectileActor(new CompoundTag(), () -> nativeProjectileOwner);
+        check(ownerB.equals(unlistedProjectile.owner()),
+                "native Projectile owner resolution is independent of CMI's military whitelist");
+        Actor peBombWithoutCmiNbt = CombatServices.projectileActor(new CompoundTag(), () -> nativeProjectileOwner);
+        check(ownerB.equals(peBombWithoutCmiNbt.owner()),
+                "a Project Explosive bomb without CMI metadata keeps its native owner attribution");
+        Actor ownerlessProjectile = CombatServices.projectileActor(new CompoundTag(), () -> null);
+        check(ownerlessProjectile.owner() == null && ownerlessProjectile.platform() == null,
+                "a projectile with no historical or native owner remains unknown");
 
         CompoundTag projectileTag = new CompoundTag();
         projectileTag.putUUID("cmiOwner", ownerA);
         projectileTag.putUUID("cmiPlatform", ship);
         projectileTag.putString("cmiIff", "iff-historical");
-        Actor projectileAuthor = CombatServices.projectileAuthor(projectileTag);
+        AtomicBoolean nativeOwnerRead = new AtomicBoolean();
+        Actor projectileAuthor = CombatServices.projectileActor(projectileTag, () -> {
+            nativeOwnerRead.set(true);
+            return nativeProjectileOwner;
+        });
         check(projectileAuthor != null && ownerA.equals(projectileAuthor.owner()) && ship.equals(projectileAuthor.platform()),
                 "projectile keeps its recorded launch author when current ship owner changes");
+        check(!nativeOwnerRead.get(), "historical projectile authorship takes precedence over the current native owner");
+
+        var confirmedSableOwner = SableOwnershipAdapter.classify(
+                Optional.of(new SubLevelOwner(ownerA, "Owner", SubLevelOwner.Source.ASSEMBLED)));
+        Actor matchingIff = SableOwnershipAdapter.actorWithNativeIff(ship, confirmedSableOwner, ownerA, "native-iff");
+        check(ownerA.equals(matchingIff.owner()) && "native-iff".equals(matchingIff.iff()) && ship.equals(matchingIff.platform()),
+                "native ballistic-computer IFF is retained for the confirmed matching Sable owner");
+        Actor contradictoryIff = SableOwnershipAdapter.actorWithNativeIff(ship, confirmedSableOwner, ownerB, "uncertain-iff");
+        check(contradictoryIff.owner() == null && "".equals(contradictoryIff.iff()),
+                "contradictory ballistic-computer ownership rejects both authority and IFF");
+        var provisionalSableOwner = SableOwnershipAdapter.classify(
+                Optional.of(new SubLevelOwner(ownerA, "Owner", SubLevelOwner.Source.INHERITED)));
+        Actor provisionalIff = SableOwnershipAdapter.actorWithNativeIff(ship, provisionalSableOwner, ownerA, "must-not-authorize");
+        check(provisionalIff.owner() == null && "".equals(provisionalIff.iff()),
+                "provisional Sable ownership cannot activate a native IFF code");
+
+        check(!NeutralizationPolicy.allows("projectexplosive:unlisted_future_bomb", true),
+                "restored attribution does not expand PE neutralization permissions");
+        check(NeutralizationPolicy.allows("createbigcannons:autocannon_bullet", true) &&
+                        NeutralizationPolicy.allows("wariumce:radar_spear_missile_projectile", true),
+                "existing CBC and Warium neutralization permissions remain unchanged");
 
         String commands = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
         String combat = Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
@@ -90,6 +135,18 @@ public final class SableOwnershipAdapterRegression {
                 "event cache invalidation is confined to the server thread");
         check(!combat.contains("CmiData.get(level).ship(") && !combat.contains("CmiData.get(l).ship("),
                 "historical CMI ship records do not participate in active combat authority");
+        check(combat.contains("if(e instanceof Projectile p)return projectileActor(tag,()->p.getOwner()==null?null:actor(level,p.getOwner()))") &&
+                        combat.indexOf("if(e instanceof Projectile p)return projectileActor") < combat.indexOf("if(projectile(e))"),
+                "production resolves every native Projectile before applying the separate military whitelist");
+        check(combat.contains("if(claimed!=null)return activeLandClaim(claimed)") &&
+                        combat.indexOf("if(claimed!=null)return activeLandClaim(claimed)") < combat.indexOf("hasUUID(\"cmiOwner\")"),
+                "production rejects stale Sable claim authority before consulting block NBT");
+        check(combat.contains("actorWithNativeIff(subLevelId,ownership,computer.owner(),computer.iffCode())") &&
+                        mounted.contains("actorWithNativeIff(shipUuid, ownership, computer.owner(), computer.iffCode())"),
+                "direct and mounted Sable ballistic computers use the guarded production IFF resolver");
+        check(combat.contains("NeutralizationPolicy.allows(key.toString(),projectile(e))") &&
+                        !combat.contains("projectexplosive:"),
+                "entity attribution change leaves destructive permission routing separate and data-driven");
         check(ShipOwnership.ownerRelation(ownerA, ownerA, false, true) == Relation.FRIEND, "same-owner rule remains friendly");
         check(ShipOwnership.ownerRelation(ownerA, ownerB, true, true) == Relation.FRIEND, "IFF ally overrides hostility");
         check(ShipOwnership.ownerRelation(ownerA, ownerB, false, false) == Relation.NEUTRAL, "non-hostile known owner remains neutral");
