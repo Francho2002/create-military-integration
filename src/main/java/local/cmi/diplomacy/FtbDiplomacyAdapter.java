@@ -18,24 +18,27 @@ public final class FtbDiplomacyAdapter {
         if (observerOwner.equals(targetOwner)) return Relation.FRIEND;
         FTBTeamsAPI.API api = FTBTeamsAPI.api();
         if (api == null || !api.isManagerLoaded()) return Relation.UNKNOWN;
-        return resolve(observerOwner, targetOwner, api.getManager());
+        TeamManager manager = api.getManager();
+        if (manager == null) return Relation.UNKNOWN;
+        Set<UUID> existingTeams = FtbDiplomacyProperties.validTeamIds(manager.getTeams());
+        return resolve(observerOwner, targetOwner, manager, existingTeams);
     }
 
-    private static Relation resolve(UUID observerOwner, UUID targetOwner, TeamManager manager) {
+    /** Resolve against one current manager/team snapshot; used by server responses containing many factions. */
+    static Relation resolve(UUID observerOwner, UUID targetOwner, TeamManager manager, Set<UUID> existingTeams) {
         if (observerOwner == null || targetOwner == null) return Relation.UNKNOWN;
         if (observerOwner.equals(targetOwner)) return Relation.FRIEND;
-        if (manager == null) return Relation.UNKNOWN;
+        if (manager == null || existingTeams == null) return Relation.UNKNOWN;
 
         // This API returns the effective party/faction when a player belongs to one.
         Team observer = effectiveTeam(manager, observerOwner);
         Team target = effectiveTeam(manager, targetOwner);
         if (observer == null || target == null) return Relation.UNKNOWN;
 
-        Set<UUID> existingTeams = FtbDiplomacyProperties.validTeamIds(manager.getTeams());
         boolean sameEffectiveTeam = observer.getId().equals(target.getId()) ||
                 manager.arePlayersInSameTeam(observerOwner, targetOwner);
-        TeamSnapshot observerSnapshot = snapshot(observer, targetOwner, manager);
-        TeamSnapshot targetSnapshot = snapshot(target, observerOwner, manager);
+        TeamSnapshot observerSnapshot = snapshot(observer, targetOwner, manager, existingTeams);
+        TeamSnapshot targetSnapshot = snapshot(target, observerOwner, manager, existingTeams);
         return resolveSnapshots(observerOwner, targetOwner, true, sameEffectiveTeam,
                 observerSnapshot, targetSnapshot, existingTeams);
     }
@@ -51,8 +54,8 @@ public final class FtbDiplomacyAdapter {
         return team.isValid() && mapped.getId().equals(team.getId()) ? team : null;
     }
 
-    private static TeamSnapshot snapshot(Team team, UUID otherOwner, TeamManager manager) {
-        FtbDiplomacyProperties.Declarations declarations = FtbDiplomacyProperties.read(team, manager);
+    private static TeamSnapshot snapshot(Team team, UUID otherOwner, TeamManager manager, Set<UUID> existingTeams) {
+        FtbDiplomacyProperties.Declarations declarations = FtbDiplomacyProperties.read(team, manager, existingTeams);
         return new TeamSnapshot(team.getId(), team.isValid(), declarations.allied(), declarations.hostile(),
                 declarations.contradictory(), team.getRankForPlayer(otherOwner) == TeamRank.ALLY);
     }

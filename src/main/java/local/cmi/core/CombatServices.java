@@ -1,5 +1,6 @@
 package local.cmi.core;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import com.mrvew.firecontrol.iff.*;
 import com.mrvew.firecontrol.ship.Ships;
 import dev.ryanhcode.sable.Sable;
@@ -12,6 +13,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.*;
+import local.cmi.diplomacy.FtbDiplomacyAdapter;
 /** Server-thread shared contact snapshots; references are resolved afresh for every engagement. */
 public final class CombatServices {
     private CombatServices(){}
@@ -75,10 +77,21 @@ public final class CombatServices {
     public static Relation relation(ServerLevel l,Actor a,MilitaryContact c){server(l);if(a.owner()==null)return Relation.UNKNOWN;if(c.id().kind()==TargetId.Kind.ENTITY){var e=l.getEntity(c.id().uuid());if(e!=null&&net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getNamespace().equals("minecolonies"))return Relation.FRIEND;}if(a.platform()!=null&&a.platform().equals(c.platform()))return Relation.FRIEND;if(a.owner().equals(c.owner()))return Relation.FRIEND;
         var allegiance=Iff.Allegiance.of(l,a.owner(),"",List.of(),a.iff()==null?"":a.iff());
         if(c.id().kind()==TargetId.Kind.SABLE){var container=SubLevelContainer.getContainer(l);var s=container==null?null:container.getSubLevel(c.id().uuid());if(s!=null&&Iff.ship(l,allegiance,c.id().uuid(),s.getName(),com.mrvew.firecontrol.target.Sensor.crews(l).getOrDefault(c.id().uuid(),List.of()))==Iff.Side.FRIEND)return Relation.FRIEND;}
-        if(c.owner()!=null)return ShipOwnership.ownerRelation(a.owner(),c.owner(),Iff.playerId(l,allegiance,c.owner())==Iff.Side.FRIEND,CmiData.get(l).enemy(a.owner(),c.owner()));
+        if(c.owner()!=null)return resolveKnownOwnerRelation(a.owner(),c.owner(),Iff.playerId(l,allegiance,c.owner())==Iff.Side.FRIEND,
+                FtbDiplomacyAdapter.resolve(a.owner(),c.owner()));
         if(c.id().kind()==TargetId.Kind.ENTITY&&l.getEntity(c.id().uuid()) instanceof Enemy)return Relation.ENEMY;return Relation.UNKNOWN;
     }
-    public static boolean canEngage(ServerLevel l,Actor a,MilitaryContact c){var current=resolve(l,c.id());return current.isPresent()&&relation(l,a,current.get())==Relation.ENEMY&&!isProtected(l,a,current.get().position());}
+    /** Native allied IFF remains a friend signal; only FTB/CMI diplomacy may establish directed hostility. */
+    static Relation resolveKnownOwnerRelation(UUID observerOwner, UUID targetOwner, boolean nativeIffFriend,
+                                              Relation diplomaticRelation) {
+        if(observerOwner==null)return Relation.UNKNOWN;
+        if(targetOwner!=null&&observerOwner.equals(targetOwner))return Relation.FRIEND;
+        if(nativeIffFriend)return Relation.FRIEND;
+        return diplomaticRelation==null?Relation.UNKNOWN:diplomaticRelation;
+    }
+    public static boolean canEngage(ServerLevel l,Actor a,MilitaryContact c){var current=resolve(l,c.id());return current.isPresent()&&engagementDecision(relation(l,a,current.get()),()->isProtected(l,a,current.get().position()));}
+    /** Production decision gate; the protection lookup remains lazy and runs only for an enemy contact. */
+    static boolean engagementDecision(Relation relation,BooleanSupplier protectedTarget){return relation==Relation.ENEMY&&!protectedTarget.getAsBoolean();}
     public static boolean isProtected(ServerLevel l,Actor a,Vec3 p){server(l);if(!l.hasChunkAt(BlockPos.containing(p)))return true;
         if(net.neoforged.fml.ModList.get().isLoaded("minecolonies")&&com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(l,BlockPos.containing(p)))return true;
         var side=Iff.claim(l,Iff.Allegiance.of(l,a.owner(),"",List.of(),a.iff()==null?"":a.iff()),new net.minecraft.world.level.ChunkPos(BlockPos.containing(p)));return side==Iff.Side.FRIEND;}

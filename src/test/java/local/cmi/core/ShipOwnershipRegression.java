@@ -28,11 +28,11 @@ public final class ShipOwnershipRegression {
         String combat=Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
         check(commands.contains("Commands.literal(\"ships\")")&&commands.contains("SubLevelContainer.getContainer(level)"),"ships command enumerates Sable container");
         check(!commands.contains("Commands.literal(\"shipowner\")"),"Sable owner assignment command is removed");
-        check(commands.contains("Commands.literal(\"hostileuuid\")"),"UUID hostility command registered");
+        check(!commands.contains("Commands.literal(\"hostile\")")&&!commands.contains("Commands.literal(\"hostileuuid\")"),"legacy CMI hostility commands are removed");
         check(commands.contains("Commands.literal(\"relation\")"),"read-only relation diagnostic registered");
         check(commands.contains("SableOwnershipAdapter.mayClaimBlock")&&commands.contains("/cmi claim only applies to world blocks"),"claim refuses Sable sublevels but retains land path");
         check(combat.contains("SableOwnershipAdapter.resolve(level,subLevelId)"),"block component authority resolves through Sable Cleanup");
-        check(combat.contains("Iff.playerId(l,allegiance,c.owner())==Iff.Side.FRIEND")&&combat.contains("ShipOwnership.ownerRelation"),"friend check precedes explicit hostility");
+        check(combat.contains("Iff.playerId(l,allegiance,c.owner())==Iff.Side.FRIEND")&&combat.contains("FtbDiplomacyAdapter.resolve(a.owner(),c.owner())"),"native IFF friendship and FTB diplomacy resolve known owners");
         System.out.println("Ship ownership policy regression checks passed");
     }
 }

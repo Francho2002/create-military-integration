@@ -131,9 +131,9 @@ public final class FtbDiplomacyRegression {
         check(propertiesSource.contains("team.setProperty(ALLIED_TEAMS, values.allied())") &&
                         propertiesSource.contains("team.setProperty(HOSTILE_TEAMS, values.hostile())"),
                 "validated diplomacy values are persisted via FTB Team.setProperty");
-        check(!modSource.contains("FtbDiplomacyAdapter.resolve(") &&
-                        !Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java")).contains("FtbDiplomacyAdapter"),
-                "Cycle 02.A does not yet replace active CombatServices diplomacy");
+        check(Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java")).contains("FtbDiplomacyAdapter.resolve(") &&
+                        !modSource.contains("hostileuuid"),
+                "active CombatServices now uses the approved adapter and the legacy hostility command is absent");
 
         System.out.println("FTB diplomacy regression passed: " + assertions + " deterministic assertions");
     }

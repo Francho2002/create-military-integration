@@ -59,10 +59,15 @@ public final class FtbDiplomacyProperties {
     /** Reads through the FTB Team API; malformed/stale IDs are ignored without rewriting stored data. */
     public static Declarations read(Team team, TeamManager manager) {
         if (team == null || manager == null || team.getId() == null) return Declarations.EMPTY;
-        Collection<UUID> existing = validTeamIds(manager.getTeams());
+        return read(team, manager, validTeamIds(manager.getTeams()));
+    }
+
+    /** Reads with a caller's current team snapshot so multi-team resolution does not rescan FTB state. */
+    static Declarations read(Team team, TeamManager manager, Set<UUID> existing) {
+        if (team == null || manager == null || team.getId() == null || existing == null) return Declarations.EMPTY;
         Set<String> allies = team.getProperty(ALLIED_TEAMS);
         Set<String> hostiles = team.getProperty(HOSTILE_TEAMS);
-        return normalize(allies, hostiles, team.getId(), Set.copyOf(existing));
+        return normalize(allies, hostiles, team.getId(), existing);
     }
 
     /** Persists validated UUID-only declarations through FTB's normal team property lifecycle. */

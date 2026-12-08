@@ -4,9 +4,13 @@ import java.util.UUID;
 import java.util.List;
 import local.cmi.core.*;
 import local.cmi.diplomacy.FtbDiplomacyProperties;
+import local.cmi.diplomacy.network.FtbDiplomacyNetwork;
+import local.cmi.diplomacy.FtbDiplomacyService;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.commands.Commands;
+import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.*;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.network.chat.Component;
@@ -25,7 +29,7 @@ import com.swigbox.sablecleanup.api.SubLevelOwnerChangedEvent;
 @Mod(CreateMilitaryIntegration.ID)
 public final class CreateMilitaryIntegration {
     public static final String ID="create_military_integration";
-    public CreateMilitaryIntegration(){FtbDiplomacyProperties.register();var container=ModLoadingContext.get().getActiveContainer();container.registerConfig(ModConfig.Type.SERVER,CmiConfig.SERVER_SPEC);container.getEventBus().addListener(this::configReloading);container.getEventBus().addListener(this::configUnloading);NeoForge.EVENT_BUS.addListener(this::commands);NeoForge.EVENT_BUS.addListener(this::stopped);NeoForge.EVENT_BUS.addListener(this::spawned);NeoForge.EVENT_BUS.addListener(this::explosion);NeoForge.EVENT_BUS.addListener(this::levelUnloaded);NeoForge.EVENT_BUS.addListener(this::chunkUnloaded);NeoForge.EVENT_BUS.addListener(this::ownerChanged);}
+    public CreateMilitaryIntegration(){FtbDiplomacyProperties.register();var container=ModLoadingContext.get().getActiveContainer();container.registerConfig(ModConfig.Type.SERVER,CmiConfig.SERVER_SPEC);container.getEventBus().addListener(this::configReloading);container.getEventBus().addListener(this::configUnloading);container.getEventBus().addListener(FtbDiplomacyNetwork::register);NeoForge.EVENT_BUS.addListener(this::commands);NeoForge.EVENT_BUS.addListener(this::stopped);NeoForge.EVENT_BUS.addListener(this::loggedOut);NeoForge.EVENT_BUS.addListener(this::spawned);NeoForge.EVENT_BUS.addListener(this::explosion);NeoForge.EVENT_BUS.addListener(this::levelUnloaded);NeoForge.EVENT_BUS.addListener(this::chunkUnloaded);NeoForge.EVENT_BUS.addListener(this::ownerChanged);}
     private void configReloading(ModConfigEvent.Reloading event){if(CreateMilitaryIntegration.ID.equals(event.getConfig().getModId())&&event.getConfig().getType()==ModConfig.Type.SERVER)ProjectExplosiveInterception.clear();}
     private void configUnloading(ModConfigEvent.Unloading event){if(CreateMilitaryIntegration.ID.equals(event.getConfig().getModId())&&event.getConfig().getType()==ModConfig.Type.SERVER)ProjectExplosiveInterception.clear();}
     private void explosion(net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event){
@@ -47,7 +51,8 @@ public final class CreateMilitaryIntegration {
         var t=event.getEntity().getPersistentData();if(ShotContext.managed())t.putBoolean("cmiManagedShot",true);t.putUUID("cmiOwner",actor.owner());t.putString("cmiIff",actor.iff()==null?"":actor.iff());if(actor.platform()!=null)t.putUUID("cmiPlatform",actor.platform());
         ProjectExplosiveInterception.captureManagedCannonShot(level,event.getEntity(),actor);
     }
-    private void stopped(ServerStoppedEvent event){CombatServices.clear();local.cmi.weapons.CiwsCoordinator.clear();ProjectExplosiveInterception.clear();}
+    private void stopped(ServerStoppedEvent event){CombatServices.clear();local.cmi.weapons.CiwsCoordinator.clear();ProjectExplosiveInterception.clear();FtbDiplomacyService.clearRateLimits();}
+    private void loggedOut(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event){if(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player)FtbDiplomacyService.clearRateLimit(player.getUUID());}
     private void levelUnloaded(LevelEvent.Unload event){
         if(event.getLevel() instanceof ServerLevel level){local.cmi.weapons.CiwsCoordinator.clearDimension(level.dimension().location().toString());ProjectExplosiveInterception.clearDimension(level.dimension().location());}
     }
@@ -65,8 +70,9 @@ public final class CreateMilitaryIntegration {
         if(container==null)return List.of();
         return container.getAllSubLevels().stream().filter(s->!s.isRemoved()).toList();
     }
-    private void commands(RegisterCommandsEvent e){
-        e.getDispatcher().register(Commands.literal("cmi").requires(s->s.hasPermission(2))
+    private void commands(RegisterCommandsEvent e){registerCommands(e.getDispatcher());}
+    static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher){
+        dispatcher.register(Commands.literal("cmi").requires(s->s.hasPermission(2))
             .then(Commands.literal("claim").then(Commands.argument("pos",BlockPosArgument.blockPos()).executes(ctx->{
                 var source=ctx.getSource();var player=source.getPlayerOrException();var l=source.getLevel();var p=BlockPosArgument.getLoadedBlockPos(ctx,"pos");
                 if(!SableOwnershipAdapter.mayClaimBlock(CombatServices.sableSubLevelAt(l,p)!=null))throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(Component.literal("Sable sublevel ownership is managed by Sable Cleanup; /cmi claim only applies to world blocks")).create();
@@ -88,13 +94,6 @@ public final class CreateMilitaryIntegration {
                 String ownerText=owner.confirmed()?owner.name()+" ("+owner.playerId()+") confirmed via "+owner.source():owner.confidence()==SableOwnershipAdapter.Confidence.PROVISIONAL?owner.name()+" ("+owner.playerId()+") provisional via "+owner.source():"unknown";Relation relation=CombatServices.relation(level,actor,contact.get());
                 source.sendSuccess(()->Component.literal("Sable "+shipId+" | owner: "+ownerText+" | platform: "+String.valueOf(contact.get().platform())+" | relation to you: "+relation),false);return 1;
             })))
-            .then(Commands.literal("hostile").then(Commands.argument("player",EntityArgument.player()).then(Commands.argument("enabled",BoolArgumentType.bool()).executes(ctx->{
-                var s=ctx.getSource();CmiData.get(s.getLevel()).hostile(s.getPlayerOrException().getUUID(),EntityArgument.getPlayer(ctx,"player").getUUID(),BoolArgumentType.getBool(ctx,"enabled"));s.sendSuccess(()->Component.literal("CMI hostility updated (allied relations still prevail)"),false);return 1;
-            }))))
-            .then(Commands.literal("hostileuuid").then(Commands.argument("ownerUuid",UuidArgument.uuid()).then(Commands.argument("enabled",BoolArgumentType.bool()).executes(ctx->{
-                var s=ctx.getSource();UUID target=UuidArgument.getUuid(ctx,"ownerUuid"),issuer=s.getPlayerOrException().getUUID();boolean enabled=BoolArgumentType.getBool(ctx,"enabled");
-                CmiData.get(s.getLevel()).hostile(issuer,target,enabled);s.sendSuccess(()->Component.literal("CMI hostility for owner "+target+" set to "+enabled+" (FTB/IFF allies still prevail)"),false);return 1;
-            }))))
             .then(Commands.literal("heat").then(Commands.argument("ship",UuidArgument.uuid()).then(Commands.argument("enabled",BoolArgumentType.bool()).executes(ctx->{var s=ctx.getSource();CmiData.get(s.getLevel()).hot(UuidArgument.getUuid(ctx,"ship"),BoolArgumentType.getBool(ctx,"enabled"));s.sendSuccess(()->Component.literal("CMI explicit thermal signature updated"),false);return 1;}))))
             .then(Commands.literal("interceptor").then(Commands.argument("pos",BlockPosArgument.blockPos()).then(Commands.argument("enabled",BoolArgumentType.bool()).executes(ctx->{
                 var s=ctx.getSource();var p=BlockPosArgument.getLoadedBlockPos(ctx,"pos");var be=s.getLevel().getBlockEntity(p);
@@ -146,6 +145,6 @@ public final class CreateMilitaryIntegration {
                 var s=ctx.getSource();var p=BlockPosArgument.getLoadedBlockPos(ctx,"pos");var be=s.getLevel().getBlockEntity(p);if(be==null)return 0;
                 be.getPersistentData().putBoolean("cmiManaged",BoolArgumentType.getBool(ctx,"enabled"));be.getPersistentData().putUUID("cmiOwner",s.getPlayerOrException().getUUID());be.setChanged();s.sendSuccess(()->Component.literal("CMI managed launcher flag updated; native Radar Spear coordinate contract remains required"),false);return 1;
             })))));
-        MountedSystemCommands.register(e.getDispatcher());
+        MountedSystemCommands.register(dispatcher);
     }
 }

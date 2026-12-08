@@ -35,5 +35,8 @@
     "safety.NativeFireGuardMixin",
     "safety.ShotOwnershipMixin"
   ],
+  "client": [
+    "client.diplomacy.MyTeamScreenMixin"
+  ],
   "injectors": { "defaultRequire": 1 }
 }
