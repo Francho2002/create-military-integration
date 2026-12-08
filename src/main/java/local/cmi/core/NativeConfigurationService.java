@@ -106,6 +106,18 @@ public final class NativeConfigurationService {
         }
     }
 
+    /** Transitional owner-only thermal setting; automatic heat detection remains a later integration. */
+    public static SublevelAuthorization persistThermalSignature(ServerLevel level, ServerPlayer player,
+                                                                UUID subLevelId, boolean enabled) {
+        SublevelAuthorization current = authorizeSublevelOwner(level, player, subLevelId);
+        if (!current.allowed()) return current;
+        SublevelAuthorization fresh = authorizeSublevelOwner(level, player, subLevelId);
+        if (!fresh.allowed() || !fresh.playerId().equals(current.playerId()) ||
+                !fresh.owner().owner().equals(current.owner().owner())) return deniedSublevel(Denial.STALE_OWNER_DATA);
+        CmiData.get(level).hot(subLevelId, enabled);
+        return fresh;
+    }
+
     /** Narrow server-persisted switches; arbitrary tags and generic block entities are not accepted. */
     public static boolean persistBoolean(Authorization authorization, String key, boolean value) {
         Authorization current = currentAuthorization(authorization);
@@ -115,7 +127,8 @@ public final class NativeConfigurationService {
                 (component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity ||
                         component instanceof rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity ||
                         component instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity) ||
-                "cmiManaged".equals(key) && component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity;
+                "cmiManaged".equals(key) && (component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity ||
+                        component instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity);
         if (!supported || component.isRemoved() || component.getLevel() == null ||
                 !(component.getLevel() instanceof ServerLevel level) || !level.getServer().isSameThread()) return false;
         CompoundTag data = component.getPersistentData();
@@ -123,6 +136,7 @@ public final class NativeConfigurationService {
                 (!data.contains("cmiRadarAuto", net.minecraft.nbt.Tag.TAG_BYTE) || data.getBoolean("cmiRadarAuto"))) return false;
         if (!writeBooleanValue(data, key, value)) return false;
         component.setChanged();
+        sync(component);
         return true;
     }
 
@@ -131,14 +145,16 @@ public final class NativeConfigurationService {
         if (!validRadarSpearProfile(profile)) return false;
         Authorization current = currentAuthorization(authorization);
         if (current == null ||
-                !(current.component() instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity hardpoint) ||
-                hardpoint.isRemoved() || !(hardpoint.getLevel() instanceof ServerLevel level) || !level.getServer().isSameThread())
+                (!(current.component() instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity) &&
+                        !(current.component() instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity)) ||
+                current.component().isRemoved() || !(current.component().getLevel() instanceof ServerLevel level) || !level.getServer().isSameThread())
             return false;
-        CompoundTag data = hardpoint.getPersistentData();
+        CompoundTag data = current.component().getPersistentData();
         if (data.contains("cmiRadarAuto") &&
                 (!data.contains("cmiRadarAuto", net.minecraft.nbt.Tag.TAG_BYTE) || data.getBoolean("cmiRadarAuto"))) return false;
         if (!writeRadarSpearProfileValue(data, profile, current.owner().owner())) return false;
-        hardpoint.setChanged();
+        current.component().setChanged();
+        sync(current.component());
         return true;
     }
 
@@ -181,7 +197,9 @@ public final class NativeConfigurationService {
                 component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity ||
                 component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity ||
                 component instanceof com.happysg.radar.block.radar.plane.StationaryRadarBlockEntity ||
-                component instanceof com.happysg.radar.block.radar.bearing.RadarBearingBlockEntity;
+                component instanceof com.happysg.radar.block.radar.bearing.RadarBearingBlockEntity ||
+                component instanceof com.happysg.radar.block.controller.networkcontroller.NetworkFiltererBlockEntity ||
+                component instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity;
     }
 
     /** Fixed profile vocabulary shared by current and future server-side configuration surfaces. */
@@ -263,6 +281,38 @@ public final class NativeConfigurationService {
         } catch (RuntimeException | LinkageError unavailable) {
             return null;
         }
+    }
+
+    /** Rechecks an endpoint selected while the player was in reach, without requiring both endpoints to remain close together. */
+    static boolean selectedEndpointStillValid(Authorization previous, ServerPlayer player) {
+        if (previous == null || !previous.allowed() || player == null || previous.resolved().level().getServer() == null)
+            return false;
+        try {
+            ServerLevel level = previous.resolved().level();
+            if (!level.getServer().isSameThread() || player.serverLevel() != level ||
+                    level.getServer().getPlayerList().getPlayer(player.getUUID()) != player ||
+                    !player.isAlive() || player.isSpectator() || !player.getUUID().equals(previous.playerId())) return false;
+            var resolved = previous.reference().resolve(level).orElse(null);
+            if (resolved == null || resolved.blockEntity() != previous.component() ||
+                    resolved.blockEntity().isRemoved() || resolved.blockEntity().getLevel() != level) return false;
+            Actor owner = previous.reference().actor(level);
+            return owner != null && owner.owner() != null && owner.owner().equals(previous.owner().owner()) &&
+                    owner.owner().equals(player.getUUID()) && CombatServices.identityConfirmed(level, owner) &&
+                    componentOwnerConsistent(previous.reference().space(), resolved.blockEntity(), owner.owner());
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    private static void sync(BlockEntity component) {
+        if (component == null || component.getLevel() == null) return;
+        if (component instanceof com.simibubi.create.foundation.blockEntity.SyncedBlockEntity synced) {
+            synced.sendData();
+            return;
+        }
+        var level = component.getLevel();
+        if (!level.isClientSide()) level.sendBlockUpdated(component.getBlockPos(), component.getBlockState(),
+                component.getBlockState(), net.minecraft.world.level.block.Block.UPDATE_CLIENTS);
     }
 
     static boolean currentAuthorizationMatches(boolean currentAllowed, UUID previousPlayer, UUID previousOwner,

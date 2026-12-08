@@ -80,7 +80,9 @@ public final class RadarSpearAutomation {
     /** Link only a loaded radar implementation shipped by the pinned Create: Radars mod. */
     public static String bindRadar(ServerLevel level, BlockPos hardpointPos, BlockPos radarPos, UUID player) {
         BlockEntity launcher = level.getBlockEntity(hardpointPos);
-        if (!(launcher instanceof RadarSpearMissileHardpointBlockEntity)) return "position is not a loaded Radar Spear hardpoint";
+        if (!(launcher instanceof RadarSpearMissileHardpointBlockEntity) &&
+                !(launcher instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity))
+            return "position is not a loaded Radar Spear hardpoint";
         Actor launcherOwner = CombatServices.actor(level, hardpointPos);
         if (launcherOwner.owner() == null || !launcherOwner.owner().equals(player)) return "the hardpoint must have this player's CMI ownership";
         CompoundTag data = launcher.getPersistentData();
@@ -264,7 +266,7 @@ public final class RadarSpearAutomation {
     private record RadarBinding(IRadar radar, String error) {}
     private static RadarBinding radarBinding(ServerLevel level, BlockPos hardpoint, BlockEntity launcher) {
         CompoundTag data = launcher.getPersistentData();
-        if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new RadarBinding(null, "link a physical Create: Radars block with /cmi radarspearradar first");
+        if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new RadarBinding(null, "select a running radar in the Create: Radars Data Link network first");
         if (!level.dimension().location().toString().equals(data.getString(RADAR_DIM))) return new RadarBinding(null, "the linked radar must be in the hardpoint's current dimension");
         BlockPos radarPos = BlockPos.of(data.getLong(RADAR_POS));
         if (!level.hasChunkAt(radarPos)) return new RadarBinding(null, "the linked radar chunk is not loaded");

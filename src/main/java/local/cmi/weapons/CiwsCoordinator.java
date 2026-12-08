@@ -99,7 +99,7 @@ public final class CiwsCoordinator {
         if (!mainLevel(level, mountPos) || !mainLevel(level, radarPos)) return "Sable plot-mounted radar/mount is not supported";
         if (controls(mount)) return "disable CIWS before changing the radar";
         Actor actor = CombatServices.actor(level, mountPos);
-        if (!ownedBy(mount, actor, player)) return "claim the mount with /cmi claim first";
+        if (!ownedBy(mount, actor, player)) return "the mount needs a confirmed owner captured during placement";
         if (!level.hasChunkAt(radarPos)) return "radar chunk is not loaded";
         BlockEntity radarBe = level.getBlockEntity(radarPos);
         if (!realRadar(radarBe)) return "radar must be a Stationary Radar or Radar Bearing";
@@ -151,7 +151,7 @@ public final class CiwsCoordinator {
         if (!(be instanceof CompactCannonMountBlockEntity mount)) return "mount must be a loaded Neo Warfare compact mount";
         if (!mainLevel(level, pos)) return "Sable plot-mounted CIWS is not supported";
         Actor actor = CombatServices.actor(level, pos);
-        if (!ownedBy(mount, actor, player)) return "claim the mount with /cmi claim first";
+        if (!ownedBy(mount, actor, player)) return "the mount needs a confirmed owner captured during placement";
         var cannon = WeaponAdapters.compactContraption(mount);
         if (!ready(level, mount, cannon, actor)) return "assembled medium/rotary/CBC autocannon with a verified, non-incendiary, zero-spread kinetic loadout is required";
         if (ballistic(level, cannon) == null) return "finite, bounded projectile lifetime and verified ballistics are required";
@@ -615,7 +615,7 @@ public final class CiwsCoordinator {
 
     private static Binding binding(ServerLevel level, CompactCannonMountBlockEntity mount) {
         CompoundTag data = mount.getPersistentData();
-        if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new Binding(null, "link a radar with /cmi ciwsradar first");
+        if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new Binding(null, "select a running radar in the Create: Radars Data Link network first");
         if (!level.dimension().location().toString().equals(data.getString(RADAR_DIM))) return new Binding(null, "radar must be in this dimension");
         BlockPos pos = BlockPos.of(data.getLong(RADAR_POS));
         if (!level.hasChunkAt(pos) || !mainLevel(level, pos)) return new Binding(null, "radar chunk missing or radar is in a Sable plot");

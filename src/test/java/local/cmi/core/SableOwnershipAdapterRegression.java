@@ -136,8 +136,9 @@ public final class SableOwnershipAdapterRegression {
         String adapter = Files.readString(Path.of("src/main/java/local/cmi/core/SableOwnershipAdapter.java"));
         String mounted = Files.readString(Path.of("src/main/java/local/cmi/core/MountedBlockReference.java"));
         check(!commands.contains("Commands.literal(\"shipowner\")"), "ownership assignment command is absent");
-        check(commands.contains("SableOwnershipAdapter.mayClaimBlock") && commands.contains("/cmi claim only applies to world blocks"),
-                "claim command rejects Sable sublevels");
+        check(!commands.contains("Commands.literal(\"claim\")") &&
+                        commands.contains("capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed)"),
+                "manual claim is absent and authenticated land placement remains the only automatic capture");
         check(combat.contains("SableCleanupApi.getOwner(level, subLevelId)") || adapter.contains("SableCleanupApi.getOwner(level, subLevelId)"),
                 "authority is queried directly from the Cleanup API with the current level and ID");
         check(mounted.contains("SableOwnershipAdapter.resolve(level, shipUuid)"), "mounted Sable block identity uses Cleanup API, not old block NBT");

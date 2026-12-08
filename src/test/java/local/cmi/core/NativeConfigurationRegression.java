@@ -163,17 +163,13 @@ public final class NativeConfigurationRegression {
         check(!LandComponentOwnership.resolveWorld(true, false, null, "", new CompoundTag()).confirmed(),
                 "a moved component without provable identity stays blocked instead of inheriting by position");
         String source = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
-        String mounted = Files.readString(Path.of("src/main/java/local/cmi/MountedSystemCommands.java"));
         Set<String> commands = new HashSet<>();
         Pattern pattern = Pattern.compile("Commands\\.literal\\(\\\"([^\\\"]+)\\\"\\)");
-        for (String text : new String[]{source, mounted}) {
-            Matcher matcher = pattern.matcher(text);
-            while (matcher.find()) commands.add(matcher.group(1));
-        }
-        check(commands.equals(Set.of("cmi", "claim", "ships", "relation", "heat", "interceptor", "ciwsradar",
-                        "ciws", "radarspearprofile", "radarspearradar", "radarspearauto", "managed", "mounted",
-                        "inspect", "world", "sable")),
-                "command registrations remain exactly the audited baseline set");
+        Matcher matcher = pattern.matcher(source);
+        while (matcher.find()) commands.add(matcher.group(1));
+        check(commands.equals(Set.of("cmi", "heat", "interceptor")) &&
+                        !Files.exists(Path.of("src/main/java/local/cmi/MountedSystemCommands.java")),
+                "only the explicitly transitional thermal and mount-interceptor settings remain registered");
         BlockPos historicalPosition = new BlockPos(7, 71, 11);
         CompoundTag legacyRoot = new CompoundTag();
         CompoundTag legacyClaim = new CompoundTag();
@@ -215,9 +211,9 @@ public final class NativeConfigurationRegression {
         check(integration.contains("new net.minecraft.server.TickTask(server.getTickCount()+1") && integration.contains("!event.isCanceled()") &&
                         integration.contains("capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed)"),
                 "placement ownership is captured after event completion and cancellation is rechecked");
-        check(!integration.contains("CmiData.get(l).claim(p)") &&
-                        integration.contains("LandComponentOwnership.hasNativeOwnerSource(be)"),
-                "the transitional explicit claim cannot trust stale coordinates or override native owner sources");
+        check(!integration.contains("Commands.literal(\"claim\")") &&
+                        integration.contains("capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed)"),
+                "claim command is retired and authenticated placement capture remains active");
 
         System.out.println("Native configuration regression passed: " + assertions + " deterministic assertions");
     }
