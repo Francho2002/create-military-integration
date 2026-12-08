@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import java.util.UUID;
 import local.cmi.core.Actor;
 import local.cmi.core.MountedBlockReference;
+import local.cmi.core.NativeConfigurationService;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.UuidArgument;
@@ -83,8 +84,17 @@ public final class MountedSystemCommands {
     private static int bindCiws(CommandSourceStack source, UUID mountShip, net.minecraft.core.BlockPos mountPos,
                                UUID radarShip, net.minecraft.core.BlockPos radarPos) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerLevel level = source.getLevel();
+        var player = source.getPlayerOrException();
+        var mountReference = MountedBlockReference.sable(level.dimension().location(), mountShip, mountPos);
+        var radarReference = MountedBlockReference.sable(level.dimension().location(), radarShip, radarPos);
+        var mount = mountReference.resolve(level).orElse(null);
+        var radar = radarReference.resolve(level).orElse(null);
+        if (mount == null || radar == null) return fail(source, "CIWS Sable binding rejected: both exact components must be loaded.");
+        var mountAccess = NativeConfigurationService.authorize(level, player, mountReference, mount.blockEntity());
+        var radarAccess = NativeConfigurationService.authorize(level, player, radarReference, radar.blockEntity());
+        if (!mountAccess.allowed() || !radarAccess.allowed()) return fail(source, "CIWS Sable binding rejected: owner, identity, reach, or component is invalid.");
         String error = local.cmi.weapons.CiwsCoordinator.bindSableRadar(level, mountShip, mountPos, radarShip, radarPos,
-                source.getPlayerOrException().getUUID());
+                player.getUUID());
         if (error != null) return fail(source, "CIWS Sable binding rejected: " + error);
         source.sendSuccess(() -> Component.literal("CIWS Sable radar reference saved. Binding is non-executable; onboard radar tick, aim, muzzle and fire remain BLOQUEADOS."), false);
         return 1;
@@ -93,8 +103,17 @@ public final class MountedSystemCommands {
     private static int bindRadarSpear(CommandSourceStack source, UUID hardpointShip, net.minecraft.core.BlockPos hardpointPos,
                                       UUID radarShip, net.minecraft.core.BlockPos radarPos) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerLevel level = source.getLevel();
+        var player = source.getPlayerOrException();
+        var hardpointReference = MountedBlockReference.sable(level.dimension().location(), hardpointShip, hardpointPos);
+        var radarReference = MountedBlockReference.sable(level.dimension().location(), radarShip, radarPos);
+        var hardpoint = hardpointReference.resolve(level).orElse(null);
+        var radar = radarReference.resolve(level).orElse(null);
+        if (hardpoint == null || radar == null) return fail(source, "Radar Spear Sable binding rejected: both exact components must be loaded.");
+        var hardpointAccess = NativeConfigurationService.authorize(level, player, hardpointReference, hardpoint.blockEntity());
+        var radarAccess = NativeConfigurationService.authorize(level, player, radarReference, radar.blockEntity());
+        if (!hardpointAccess.allowed() || !radarAccess.allowed()) return fail(source, "Radar Spear Sable binding rejected: owner, identity, reach, or component is invalid.");
         String error = local.cmi.missiles.RadarSpearAutomation.bindSableRadar(level, hardpointShip, hardpointPos, radarShip, radarPos,
-                source.getPlayerOrException().getUUID());
+                player.getUUID());
         if (error != null) return fail(source, "Radar Spear Sable binding rejected: " + error);
         source.sendSuccess(() -> Component.literal("Radar Spear Sable radar reference saved. Binding is non-executable; radar auto and native Warium spawn remain BLOQUEADOS."), false);
         return 1;
@@ -107,12 +126,13 @@ public final class MountedSystemCommands {
         BlockEntity blockEntity = reference.resolve(level).map(MountedBlockReference.Resolved::blockEntity).orElse(null);
         if (!(blockEntity instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity mount))
             return fail(source, "No loaded compact mount resolves at this Sable ship/local position.");
+        var player = source.getPlayerOrException();
+        var access = NativeConfigurationService.authorize(level, player, reference, blockEntity);
+        if (!access.allowed()) return fail(source, "CIWS Sable setting rejected: " + access.denial());
         if (enabled) {
             local.cmi.weapons.CiwsCoordinator.disableNonExecutableMounted(mount);
-            if (!ownedByCurrentPlayer(source, reference)) return fail(source, "BLOQUEADO: CIWS true was cleared from the Sable mount, but ship ownership is unknown or belongs to another player.");
             return fail(source, "BLOQUEADO: Sable 2.0.6 does not tick plot block entities, and no native onboard aim/muzzle/fireShot route is credited. CIWS mode was explicitly set false.");
         }
-        if (!ownedByCurrentPlayer(source, reference)) return fail(source, "Sable Cleanup has no confirmed owner for this ship or it belongs to another player.");
         local.cmi.weapons.CiwsCoordinator.disableNonExecutableMounted(mount);
         source.sendSuccess(() -> Component.literal("CIWS mode disabled on the Sable mount."), false);
         return 1;
@@ -126,12 +146,13 @@ public final class MountedSystemCommands {
         if (!(blockEntity instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity) &&
                 !(blockEntity instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity))
             return fail(source, "No loaded Radar Spear hardpoint resolves at this Sable ship/local position.");
+        var player = source.getPlayerOrException();
+        var access = NativeConfigurationService.authorize(level, player, reference, blockEntity);
+        if (!access.allowed()) return fail(source, "Radar Spear auto setting rejected: " + access.denial());
         if (enabled) {
             local.cmi.missiles.RadarSpearAutomation.setEnabled(blockEntity, false);
-            if (!ownedByCurrentPlayer(source, reference)) return fail(source, "BLOQUEADO: Radar Spear auto was cleared on the Sable hardpoint, but ship ownership is unknown or belongs to another player.");
             return fail(source, "BLOQUEADO: Sable 2.0.6 does not tick plot block entities; onboard radar tracks stay stale and the native Warium spawn requires ServerLevel. Auto mode was explicitly set false.");
         }
-        if (!ownedByCurrentPlayer(source, reference)) return fail(source, "Sable Cleanup has no confirmed owner for this ship or it belongs to another player.");
         local.cmi.missiles.RadarSpearAutomation.setEnabled(blockEntity, false);
         source.sendSuccess(() -> Component.literal("Radar Spear auto mode disabled on the Sable hardpoint."), false);
         return 1;
@@ -147,24 +168,16 @@ public final class MountedSystemCommands {
         BlockEntity blockEntity = reference.resolve(level).map(MountedBlockReference.Resolved::blockEntity).orElse(null);
         if (!(blockEntity instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity))
             return fail(source, "No loaded Radar Spear hardpoint resolves at this Sable ship/local position.");
+        var player = source.getPlayerOrException();
+        var access = NativeConfigurationService.authorize(level, player, reference, blockEntity);
+        if (!access.allowed()) return fail(source, "Radar Spear profile rejected: " + access.denial());
+        if (!NativeConfigurationService.validRadarSpearProfile(profile))
+            return fail(source, "Radar Spear profile must be direct_sable or explosive_sable.");
         local.cmi.missiles.RadarSpearAutomation.setEnabled(blockEntity, false);
-        Actor actor = reference.actor(level);
-        UUID player = source.getPlayerOrException().getUUID();
-        if (actor.owner() == null || !actor.owner().equals(player))
-            return fail(source, "Sable Cleanup has no confirmed owner for this ship or it belongs to another player.");
-        var data = blockEntity.getPersistentData();
-        data.putBoolean("cmiManaged", true);
-        data.putUUID("cmiOwner", actor.owner());
-        data.putString("cmiRadarProfile", profile);
-        blockEntity.setChanged();
+        if (!NativeConfigurationService.persistRadarSpearProfile(access, profile))
+            return fail(source, "Radar Spear profile could not be persisted.");
         source.sendSuccess(() -> Component.literal("Radar Spear profile saved for the Sable hardpoint. Auto remains false; launch and native spawn remain BLOQUEADOS."), false);
         return 1;
-    }
-
-    private static boolean ownedByCurrentPlayer(CommandSourceStack source, MountedBlockReference reference) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
-        UUID player = source.getPlayerOrException().getUUID();
-        Actor actor = reference.actor(source.getLevel());
-        return actor.owner() != null && actor.owner().equals(player);
     }
 
     private static int fail(CommandSourceStack source, String message) {

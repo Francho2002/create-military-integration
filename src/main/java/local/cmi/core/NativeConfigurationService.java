@@ -1,0 +1,254 @@
+package local.cmi.core;
+
+import java.util.Set;
+import java.util.UUID;
+import com.mrvew.firecontrol.ship.Ships;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.companion.SubLevelAccess;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.Vec3;
+
+/** Server-side ownership and freshness checks shared by native configuration entry points. */
+public final class NativeConfigurationService {
+    private static final double ACCESS_DISTANCE_SQR = 64.0;
+    private static final Set<String> PROFILE_VALUES = Set.of("direct_sable", "explosive_sable");
+
+    public enum Denial {
+        NONE, INVALID_REQUEST, WRONG_THREAD, UNAUTHENTICATED, WRONG_DIMENSION, COMPONENT_UNAVAILABLE,
+        COMPONENT_REPLACED, WRONG_COMPONENT, OUT_OF_REACH, UNKNOWN_OWNER, OWNER_MISMATCH, STALE_OWNER_DATA,
+        INVALID_VALUE
+    }
+
+    public record Authorization(Denial denial, MountedBlockReference.Resolved resolved, Actor owner, UUID playerId) {
+        public boolean allowed() { return denial == Denial.NONE && resolved != null && owner != null && playerId != null; }
+        public BlockEntity component() { return resolved == null ? null : resolved.blockEntity(); }
+    }
+
+    public record SublevelAuthorization(Denial denial, Actor owner, UUID playerId) {
+        public boolean allowed() { return denial == Denial.NONE && owner != null && playerId != null; }
+    }
+
+    /** Inputs for the exact same fail-closed gate used by live authorization. */
+    record AccessFacts(boolean serverThread, boolean authenticated, boolean sameDimension,
+                       boolean componentAvailable, boolean sameComponentInstance, boolean expectedType,
+                       boolean withinReach, boolean ownerConfirmed, UUID owner, UUID player,
+                       boolean ownerDataConsistent) {}
+    record PlacementFacts(boolean serverThread, boolean authenticated, boolean loadedExactComponent,
+                          boolean landComponent, boolean supportedType, boolean noLegacyClaim,
+                          boolean noOwnerTag, boolean noExistingOwner) {}
+
+    private NativeConfigurationService() {}
+
+    /** Re-resolves the reference, block entity, and owner on the server for every mutation. */
+    public static Authorization authorize(ServerLevel context, ServerPlayer player,
+                                          MountedBlockReference reference, BlockEntity expectedInstance) {
+        if (context == null || player == null || reference == null || expectedInstance == null)
+            return denied(Denial.INVALID_REQUEST);
+        boolean onServerThread = context.getServer() != null && context.getServer().isSameThread();
+        boolean authenticated = player.isAlive() && !player.isSpectator() && player.serverLevel() == context &&
+                onServerThread && context.getServer().getPlayerList().getPlayer(player.getUUID()) == player;
+        boolean sameDimension = context.dimension().location().equals(reference.dimension());
+        MountedBlockReference.Resolved resolved = sameDimension ? reference.resolve(context).orElse(null) : null;
+        BlockEntity current = resolved == null ? null : resolved.blockEntity();
+        boolean componentAvailable = current != null && !current.isRemoved() && current.getLevel() == resolved.level() &&
+                current.getBlockPos().equals(resolved.storedPosition());
+        boolean sameInstance = componentAvailable && current == expectedInstance;
+        boolean expectedType = componentAvailable && current.getClass() == expectedInstance.getClass();
+        Vec3 center = resolved == null ? null : resolved.worldCenter();
+        boolean inReach = authenticated && center != null && finite(center) &&
+                player.position().distanceToSqr(center) <= ACCESS_DISTANCE_SQR;
+        Actor actor = null;
+        boolean confirmed = false;
+        if (resolved != null) {
+            try {
+                actor = reference.actor(context);
+                confirmed = actor != null && actor.owner() != null && CombatServices.identityConfirmed(resolved.level(), actor);
+            } catch (RuntimeException | LinkageError unavailable) {
+                actor = null;
+                confirmed = false;
+            }
+        }
+        boolean ownerDataConsistent = resolved != null && actor != null && actor.owner() != null &&
+                componentOwnerConsistent(reference.space(), resolved.blockEntity().getPersistentData(),
+                        reference.space() == MountedBlockReference.Space.WORLD
+                                ? CmiData.get(resolved.level()).claim(resolved.storedPosition()) : null,
+                        resolved.blockEntity() instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity,
+                        resolved.blockEntity() instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer
+                                ? computer.owner() : null,
+                        actor.owner());
+        Denial denial = decide(new AccessFacts(onServerThread, authenticated, sameDimension, componentAvailable,
+                sameInstance, expectedType, inReach, confirmed, actor == null ? null : actor.owner(),
+                player.getUUID(), ownerDataConsistent));
+        return denial == Denial.NONE ? new Authorization(Denial.NONE, resolved, actor, player.getUUID()) : denied(denial);
+    }
+
+    /** Authorizes a per-ship setting from the currently loaded Sable owner and physical proximity. */
+    public static SublevelAuthorization authorizeSublevelOwner(ServerLevel level, ServerPlayer player, UUID subLevelId) {
+        if (level == null || player == null || subLevelId == null) return deniedSublevel(Denial.INVALID_REQUEST);
+        if (level.getServer() == null || !level.getServer().isSameThread()) return deniedSublevel(Denial.WRONG_THREAD);
+        if (!authenticated(level, player)) return deniedSublevel(Denial.UNAUTHENTICATED);
+        try {
+            SubLevelContainer container = SubLevelContainer.getContainer(level);
+            if (container == null) return deniedSublevel(Denial.COMPONENT_UNAVAILABLE);
+            SubLevelAccess subLevel = container.getAllSubLevels().stream()
+                    .filter(candidate -> !candidate.isRemoved() && subLevelId.equals(candidate.getUniqueId()))
+                    .findFirst().orElse(null);
+            if (subLevel == null) return deniedSublevel(Denial.COMPONENT_UNAVAILABLE);
+            Vec3 center = Ships.boundsCenter(subLevel);
+            if (center == null || !finite(center)) return deniedSublevel(Denial.COMPONENT_UNAVAILABLE);
+            Actor owner = SableOwnershipAdapter.actor(subLevelId, SableOwnershipAdapter.resolve(level, subLevelId));
+            if (!CombatServices.identityConfirmed(level, owner)) return deniedSublevel(Denial.UNKNOWN_OWNER);
+            if (!owner.owner().equals(player.getUUID())) return deniedSublevel(Denial.OWNER_MISMATCH);
+            if (player.position().distanceToSqr(center) > ACCESS_DISTANCE_SQR)
+                return deniedSublevel(Denial.OUT_OF_REACH);
+            return new SublevelAuthorization(Denial.NONE, owner, player.getUUID());
+        } catch (RuntimeException | LinkageError unavailable) {
+            return deniedSublevel(Denial.COMPONENT_UNAVAILABLE);
+        }
+    }
+
+    /** Narrow server-persisted switches; arbitrary tags and generic block entities are not accepted. */
+    public static boolean persistBoolean(Authorization authorization, String key, boolean value) {
+        if (authorization == null || !authorization.allowed()) return false;
+        BlockEntity component = authorization.component();
+        boolean supported = "cmiInterceptor".equals(key) &&
+                (component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity ||
+                        component instanceof rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity ||
+                        component instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity) ||
+                "cmiManaged".equals(key) && component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity;
+        if (!supported || component.isRemoved() || component.getLevel() == null ||
+                !(component.getLevel() instanceof ServerLevel level) || !level.getServer().isSameThread()) return false;
+        CompoundTag data = component.getPersistentData();
+        if ("cmiManaged".equals(key) && data.contains("cmiRadarAuto") &&
+                (!data.contains("cmiRadarAuto", net.minecraft.nbt.Tag.TAG_BYTE) || data.getBoolean("cmiRadarAuto"))) return false;
+        if (!writeBooleanValue(data, key, value)) return false;
+        component.setChanged();
+        return true;
+    }
+
+    /** Saves only the two audited Radar Spear profiles and preserves unrelated persistent fields. */
+    public static boolean persistRadarSpearProfile(Authorization authorization, String profile) {
+        if (authorization == null || !authorization.allowed() || !validRadarSpearProfile(profile) ||
+                !(authorization.component() instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity hardpoint) ||
+                hardpoint.isRemoved() || !(hardpoint.getLevel() instanceof ServerLevel level) || !level.getServer().isSameThread())
+            return false;
+        CompoundTag data = hardpoint.getPersistentData();
+        if (data.contains("cmiRadarAuto") &&
+                (!data.contains("cmiRadarAuto", net.minecraft.nbt.Tag.TAG_BYTE) || data.getBoolean("cmiRadarAuto"))) return false;
+        if (!writeRadarSpearProfileValue(data, profile, authorization.owner().owner())) return false;
+        hardpoint.setChanged();
+        return true;
+    }
+
+    /** Persist a newly placed land component's real player placer, never a later first interactor. */
+    public static boolean capturePlacedLandComponent(ServerLevel level, ServerPlayer placer, BlockPos pos,
+                                                     BlockEntity expectedInstance) {
+        if (level == null || placer == null || pos == null || expectedInstance == null || level.getServer() == null) return false;
+        boolean thread = level.getServer().isSameThread();
+        if (!thread) return false;
+        boolean loaded = level.hasChunkAt(pos);
+        boolean exact = loaded && level.getBlockEntity(pos) == expectedInstance && !expectedInstance.isRemoved() &&
+                expectedInstance.getLevel() == level && expectedInstance.getBlockPos().equals(pos);
+        boolean land = false;
+        if (loaded) {
+            try { land = CombatServices.sableSubLevelAt(level, pos) == null; }
+            catch (RuntimeException | LinkageError unavailable) { land = false; }
+        }
+
+        CompoundTag tag = expectedInstance.getPersistentData();
+        CmiData data = thread ? CmiData.get(level) : null;
+        Actor nativeOrExisting = null;
+        if (exact) {
+            try { nativeOrExisting = CombatServices.actor(level, pos); }
+            catch (RuntimeException | LinkageError unavailable) { return false; }
+        }
+        if (!shouldCapturePlacement(new PlacementFacts(thread, thread && authenticated(level, placer), exact,
+                land, supportsPlacementCapture(expectedInstance), data != null && data.claim(pos) == null,
+                !tag.contains("cmiOwner"), nativeOrExisting == null || nativeOrExisting.owner() == null))) return false;
+
+        Actor captured = new Actor(placer.getUUID(), "", null);
+        data.claim(pos, captured);
+        tag.putUUID("cmiOwner", placer.getUUID());
+        expectedInstance.setChanged();
+        return true;
+    }
+
+    /** Only component types whose original APIs have no player-owner field are eligible for placement capture. */
+    public static boolean supportsPlacementCapture(BlockEntity component) {
+        return component instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity ||
+                component instanceof rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity ||
+                component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity ||
+                component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity ||
+                component instanceof com.happysg.radar.block.radar.plane.StationaryRadarBlockEntity ||
+                component instanceof com.happysg.radar.block.radar.bearing.RadarBearingBlockEntity;
+    }
+
+    /** Fixed profile vocabulary shared by current and future server-side configuration surfaces. */
+    public static boolean validRadarSpearProfile(String profile) {
+        return profile != null && PROFILE_VALUES.contains(profile);
+    }
+
+    static boolean shouldCapturePlacement(PlacementFacts facts) {
+        return facts != null && facts.serverThread() && facts.authenticated() && facts.loadedExactComponent() &&
+                facts.landComponent() && facts.supportedType() && facts.noLegacyClaim() && facts.noOwnerTag() &&
+                facts.noExistingOwner();
+    }
+
+    static boolean writeBooleanValue(CompoundTag data, String key, boolean value) {
+        if (data == null || !("cmiInterceptor".equals(key) || "cmiManaged".equals(key))) return false;
+        data.putBoolean(key, value);
+        return true;
+    }
+
+    static boolean writeRadarSpearProfileValue(CompoundTag data, String profile, UUID owner) {
+        if (data == null || !validRadarSpearProfile(profile) || owner == null) return false;
+        data.putBoolean("cmiManaged", true);
+        data.putUUID("cmiOwner", owner);
+        data.putString("cmiRadarProfile", profile);
+        return true;
+    }
+
+    static Denial decide(AccessFacts facts) {
+        if (facts == null) return Denial.INVALID_REQUEST;
+        if (!facts.serverThread()) return Denial.WRONG_THREAD;
+        if (!facts.authenticated()) return Denial.UNAUTHENTICATED;
+        if (!facts.sameDimension()) return Denial.WRONG_DIMENSION;
+        if (!facts.componentAvailable()) return Denial.COMPONENT_UNAVAILABLE;
+        if (!facts.sameComponentInstance()) return Denial.COMPONENT_REPLACED;
+        if (!facts.expectedType()) return Denial.WRONG_COMPONENT;
+        if (!facts.withinReach()) return Denial.OUT_OF_REACH;
+        if (!facts.ownerConfirmed() || facts.owner() == null) return Denial.UNKNOWN_OWNER;
+        if (facts.player() == null || !facts.owner().equals(facts.player())) return Denial.OWNER_MISMATCH;
+        if (!facts.ownerDataConsistent()) return Denial.STALE_OWNER_DATA;
+        return Denial.NONE;
+    }
+
+    static boolean componentOwnerConsistent(MountedBlockReference.Space space, CompoundTag tag, Actor savedClaim,
+                                            boolean nativeOwnerSource, UUID nativeOwner, UUID effectiveOwner) {
+        if (space == MountedBlockReference.Space.SABLE) return effectiveOwner != null;
+        if (space != MountedBlockReference.Space.WORLD || tag == null || effectiveOwner == null) return false;
+        if (tag.contains("cmiOwner") && (!tag.hasUUID("cmiOwner") || !effectiveOwner.equals(tag.getUUID("cmiOwner"))))
+            return false;
+        if (savedClaim != null && (!effectiveOwner.equals(savedClaim.owner()) || !tag.hasUUID("cmiOwner") ||
+                !effectiveOwner.equals(tag.getUUID("cmiOwner")))) return false;
+        if (nativeOwnerSource) return effectiveOwner.equals(nativeOwner);
+        // A position-only old claim without matching BE NBT may belong to a replaced component.
+        return tag.hasUUID("cmiOwner") && effectiveOwner.equals(tag.getUUID("cmiOwner"));
+    }
+
+    private static boolean authenticated(ServerLevel level, ServerPlayer player) {
+        return level.getServer() != null && level.getServer().isSameThread() && player.isAlive() && !player.isSpectator() && player.serverLevel() == level &&
+                level.getServer().getPlayerList().getPlayer(player.getUUID()) == player;
+    }
+
+    private static boolean finite(Vec3 vector) {
+        return Double.isFinite(vector.x) && Double.isFinite(vector.y) && Double.isFinite(vector.z);
+    }
+
+    private static Authorization denied(Denial denial) { return new Authorization(denial, null, null, null); }
+    private static SublevelAuthorization deniedSublevel(Denial denial) { return new SublevelAuthorization(denial, null, null); }
+}

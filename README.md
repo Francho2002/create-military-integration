@@ -22,12 +22,9 @@ Salida: `build/libs/create-military-integration-0.1.0-dev.jar`, junto al JAR de 
 
 Los blancos desconocidos y neutrales se rechazan. Una relación hostil explícita nunca invalida una relación aliada acreditada. Se protegen ciudadanos MineColonies, todas las zonas reconocidas como colonia y reclamaciones FTB amigas de manera conservadora. Esto puede impedir disparos desde o a través de esas zonas: no equivale a un sistema flexible de reglas de guerra.
 
-Comandos de administración (`permission level 2`, requieren jugador):
+La raíz `/cmi` requiere `permission level 2`; no todos sus diagnósticos requieren una fuente jugador. La mayoría de los cambios de configuración vuelven a validar en servidor al jugador, componente exacto, alcance y propietario vigente. Los componentes terrestres compatibles capturan al jugador autenticado que los coloca; Sable Cleanup sigue siendo la única autoridad de propiedad de plataformas Sable. `/cmi claim` permanece transitoriamente para asignar componentes terrestres sin propietario y no permite reasignar un dueño conocido. Los comandos de configuración siguen siendo temporales y no constituyen la interfaz final para jugadores.
 
-- `/cmi claim x y z`: registra propietario de una montura/computadora/bloque terrestre. Los subniveles Sable usan la propiedad confirmada de Sable Cleanup y no aceptan asignaciones de CMI.
-- `/cmi heat <UUID-Sable> <true|false>`: firma térmica explícita. No se presume que cualquier aeronave sea caliente.
-- `/cmi interceptor x y z <true|false>`: modo interceptor en una montura lanzadora o buscador IR Neo. El coordinador copia el modo al buscador; su NBT debe conservarse al cargar la munición.
-- `/cmi managed x y z <true|false>`: opta un bloque lanzador al puente Radar Spear; requiere su contrato nativo de coordenadas.
+Las rutas actuales abarcan `claim`, `ships`, `relation`, `heat`, `interceptor`, `ciws`, `ciwsradar`, `radarspearprofile`, `radarspearradar`, `radarspearauto`, `managed` y `mounted inspect`. Su persistencia, permisos, consumidores y sustituciones nativas previstas están inventariados en [Cycle 04.A](docs/cmi-0.2.0/CYCLE-04A-NATIVE-CONFIGURATION-FOUNDATION.md).
 
 No se alteran globalmente las unidades CIWS hostiles de Warium. La automatización de Radars necesita la autorización y el corredor verificados por CMI. Las misiones de coordenadas sin blanco identificado se rechazan.
 
