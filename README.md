@@ -14,7 +14,7 @@ Requiere un JDK 21. Los originales se leen desde sus directorios y nunca se empa
   -PcandidatesDir="RUTA_A/_descompiled/mods" build
 ```
 
-Los candidatos externos deben llamarse `create-radars-0.4.9.4.jar` y `create-better-targeting-1.0.0.1.jar`; se verifica su contenido por SHA-256, no solo por nombre. Las dependencias de desarrollo de Minecraft/NeoForge se descargan en la caché del proyecto. Los comandos de ejecución del juego están bloqueados por el build.
+Los candidatos externos deben llamarse `create_radar-5.1.3-1.21.1.jar` y `create-better-targeting-1.0.0.1.jar`; se verifica su contenido por SHA-256, no solo por nombre. Las dependencias de desarrollo de Minecraft/NeoForge se descargan en la caché del proyecto. Los comandos de ejecución del juego están bloqueados por el build.
 
 Salida: `build/libs/create-military-integration-0.1.0-dev.jar`, junto al JAR de fuentes. Ninguna tarea instala esos archivos en el modpack.
 
@@ -34,7 +34,7 @@ No se alteran globalmente las unidades CIWS hostiles de Warium. La automatizaci�
 
 ## Dependencias
 
-Create 6.0.10; Aeronautics 1.3.2; Sable 2.0.6; CBC 5.11.7; CBC Neo Warfare 0.0.6v; CBC Warium Projectiles 1.2.0; Warium CE 1.0.4; Create Radars 0.4.9.4; Better Targeting 1.0.0.1. FTB Teams/Chunks y MineColonies corresponden al perfil auditado. No requiere Simulated Missiles ni Create Aero Radars.
+Create 6.0.10; Aeronautics 1.3.2; Sable 2.0.6; CBC 5.11.7; CBC Neo Warfare 0.0.6v; CBC Warium Projectiles 1.2.0; Warium CE 1.0.4; Create Radars 5.1.3-1.21.1; Better Targeting 1.0.0.1. FTB Teams/Chunks y MineColonies corresponden al perfil auditado. No requiere Simulated Missiles ni Create Aero Radars.
 
 ## Código externo
 
