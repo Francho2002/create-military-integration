@@ -20,19 +20,32 @@ public final class CombatServices {
     private static final Map<ServerLevel,ReservationBook<TargetId>> RESERVED=new WeakHashMap<>();
     private static void server(ServerLevel l){if(!l.getServer().isSameThread())throw new IllegalStateException("CMI world access off server thread");}
     public static Actor actor(ServerLevel level,BlockPos pos){
-        server(level);var claimed=CmiData.get(level).claim(pos);if(claimed!=null)return claimed;
-        var be=level.getBlockEntity(pos);if(be!=null&&be.getPersistentData().hasUUID("cmiOwner")){var t=be.getPersistentData();var a=new Actor(t.getUUID("cmiOwner"),t.getString("cmiIff"),platform(level,pos));CmiData.get(level).bindShip(a.platform(),a);return a;}
-        if(be instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer)return new Actor(computer.owner(),computer.iffCode(),platform(level,pos));
-        UUID ship=platform(level,pos);var owner=CmiData.get(level).ship(ship);return owner==null?new Actor(null,"",ship):owner;
+        server(level);
+        UUID subLevelId=platform(level,pos);
+        if(subLevelId!=null)return SableOwnershipAdapter.actor(subLevelId,SableOwnershipAdapter.resolve(level,subLevelId));
+        var claimed=CmiData.get(level).claim(pos);if(claimed!=null)return claimed;
+        var be=level.getBlockEntity(pos);
+        if(be!=null&&be.getPersistentData().hasUUID("cmiOwner")){var t=be.getPersistentData();return new Actor(t.getUUID("cmiOwner"),t.getString("cmiIff"),null);}
+        if(be instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer)return new Actor(computer.owner(),computer.iffCode(),null);
+        return new Actor(null,"",null);
     }
+    public static UUID sableSubLevelAt(ServerLevel level,BlockPos p){server(level);return platform(level,p);}
     private static UUID platform(ServerLevel level,BlockPos p){var s=Ships.containing(level,p);return s==null?null:s.getUniqueId();}
     public static Actor actor(ServerLevel level,Entity e){
-        server(level);var tag=e.getPersistentData();if(tag.hasUUID("cmiOwner"))return new Actor(tag.getUUID("cmiOwner"),tag.getString("cmiIff"),tag.hasUUID("cmiPlatform")?tag.getUUID("cmiPlatform"):null);
-        if(e instanceof Projectile p && p.getOwner()!=null)return actor(level,p.getOwner());
-        if(e instanceof rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity cannon && cannon.getController() instanceof net.minecraft.world.level.block.entity.BlockEntity be)return actor(level,be.getBlockPos());
+        server(level);var tag=e.getPersistentData();
+        if(projectile(e)){
+            Actor historical=projectileAuthor(tag);if(historical!=null)return historical;
+            if(e instanceof Projectile p&&p.getOwner()!=null)return actor(level,p.getOwner());
+            return new Actor(null,"",null);
+        }
         if(e instanceof net.minecraft.world.entity.player.Player)return new Actor(e.getUUID(),"",null);
-        var s=Sable.HELPER.getTrackingOrVehicleSubLevel(e);UUID id=s==null?null:s.getUniqueId();var owner=CmiData.get(level).ship(id);return owner==null?new Actor(null,"",id):owner;
+        var subLevel=Sable.HELPER.getTrackingOrVehicleSubLevel(e);
+        if(subLevel!=null){UUID id=subLevel.getUniqueId();return SableOwnershipAdapter.actor(id,SableOwnershipAdapter.resolve(level,id));}
+        if(e instanceof rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity cannon && cannon.getController() instanceof net.minecraft.world.level.block.entity.BlockEntity be)return actor(level,be.getBlockPos());
+        if(tag.hasUUID("cmiOwner"))return new Actor(tag.getUUID("cmiOwner"),tag.getString("cmiIff"),tag.hasUUID("cmiPlatform")?tag.getUUID("cmiPlatform"):null);
+        return new Actor(null,"",null);
     }
+    static Actor projectileAuthor(net.minecraft.nbt.CompoundTag tag){return tag!=null&&tag.hasUUID("cmiOwner")?new Actor(tag.getUUID("cmiOwner"),tag.getString("cmiIff"),tag.hasUUID("cmiPlatform")?tag.getUUID("cmiPlatform"):null):null;}
     public static boolean projectile(Entity e){
         if(e instanceof rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile||e instanceof riftyboi.cbcmodernwarfare.munitions.contraptions.MunitionsPhysicsContraptionEntity)return true;
         if(!(e instanceof Projectile))return false;
@@ -45,7 +58,7 @@ public final class CombatServices {
         return key!=null&&NeutralizationPolicy.allows(key.toString(),projectile(e));
     }
     private static MilitaryContact entity(ServerLevel l,Entity e){var a=actor(l,e);return new MilitaryContact(new TargetId(TargetId.Kind.ENTITY,e.getUUID()),e.getBoundingBox().getCenter(),e.getDeltaMovement(),e.getBoundingBox(),a.owner(),a.platform(),projectile(e),e instanceof LivingEntity&&!e.fireImmune(),l.getGameTime());}
-    private static MilitaryContact ship(ServerLevel l,SubLevelAccess s){var b=s.boundingBox();var a=CmiData.get(l).ship(s.getUniqueId());return new MilitaryContact(new TargetId(TargetId.Kind.SABLE,s.getUniqueId()),Ships.boundsCenter(s),Ships.velocityAt(l,s,Ships.boundsCenter(s)),new AABB(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ()),a==null?null:a.owner(),s.getUniqueId(),false,CmiData.get(l).hot(s.getUniqueId()),l.getGameTime());}
+    private static MilitaryContact ship(ServerLevel l,SubLevelAccess s){var b=s.boundingBox();var id=s.getUniqueId();var a=SableOwnershipAdapter.actor(id,SableOwnershipAdapter.resolve(l,id));return new MilitaryContact(new TargetId(TargetId.Kind.SABLE,id),Ships.boundsCenter(s),Ships.velocityAt(l,s,Ships.boundsCenter(s)),new AABB(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ()),a.owner(),id,false,CmiData.get(l).hot(id),l.getGameTime());}
     public static List<MilitaryContact> contacts(ServerLevel l){server(l);var old=CACHE.get(l);if(old!=null&&l.getGameTime()-old.tick()<10)return old.contacts();var out=new ArrayList<MilitaryContact>();int budget=4096;for(var e:l.getAllEntities()){if(--budget<0)break;if(e.isAlive()&&(e instanceof LivingEntity||projectile(e)||e instanceof com.simibubi.create.content.contraptions.AbstractContraptionEntity))out.add(entity(l,e));}var c=SubLevelContainer.getContainer(l);if(c!=null)for(var s:c.getAllSubLevels()){if(!s.isRemoved())out.add(ship(l,s));}var list=List.copyOf(out);CACHE.put(l,new Snapshot(l.getGameTime(),list));return list;}
     public static Optional<MilitaryContact> resolve(ServerLevel l,TargetId id){server(l);if(id.kind()==TargetId.Kind.ENTITY){var e=l.getEntity(id.uuid());return e==null||!e.isAlive()?Optional.empty():Optional.of(entity(l,e));}var c=SubLevelContainer.getContainer(l);var s=c==null?null:c.getSubLevel(id.uuid());return s==null||s.isRemoved()?Optional.empty():Optional.of(ship(l,s));}
     public static Relation relation(ServerLevel l,Actor a,MilitaryContact c){server(l);if(a.owner()==null)return Relation.UNKNOWN;if(c.id().kind()==TargetId.Kind.ENTITY){var e=l.getEntity(c.id().uuid());if(e!=null&&net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getNamespace().equals("minecolonies"))return Relation.FRIEND;}if(a.platform()!=null&&a.platform().equals(c.platform()))return Relation.FRIEND;if(a.owner().equals(c.owner()))return Relation.FRIEND;
@@ -61,5 +74,6 @@ public final class CombatServices {
     public static boolean reserve(ServerLevel l,TargetId threat,UUID interceptor,int ttl){server(l);return RESERVED.computeIfAbsent(l,k->new ReservationBook<>()).reserve(threat,interceptor,l.getGameTime(),ttl);}
     public static void release(ServerLevel l,TargetId threat,UUID interceptor){server(l);var m=RESERVED.get(l);if(m!=null)m.release(threat,interceptor);}
     public static boolean neutralize(ServerLevel l,Actor actor,MilitaryContact contact){server(l);if(!contact.projectile()||!canEngage(l,actor,contact)||contact.id().kind()!=TargetId.Kind.ENTITY)return false;var e=l.getEntity(contact.id().uuid());if(e==null||!neutralizable(e))return false;e.discard();return true;}
+    public static void invalidateContacts(ServerLevel level){server(level);CACHE.remove(level);}
     public static void clear(){CACHE.clear();RESERVED.clear();}
 }

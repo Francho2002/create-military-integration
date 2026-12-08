@@ -112,7 +112,7 @@ public final class MountedSystemCommands {
             if (!ownedByCurrentPlayer(source, reference)) return fail(source, "BLOQUEADO: CIWS true was cleared from the Sable mount, but ship ownership is unknown or belongs to another player.");
             return fail(source, "BLOQUEADO: Sable 2.0.6 does not tick plot block entities, and no native onboard aim/muzzle/fireShot route is credited. CIWS mode was explicitly set false.");
         }
-        if (!ownedByCurrentPlayer(source, reference)) return fail(source, "Sable ship ownership is unknown or belongs to another player; use /cmi shipowner.");
+        if (!ownedByCurrentPlayer(source, reference)) return fail(source, "Sable Cleanup has no confirmed owner for this ship or it belongs to another player.");
         local.cmi.weapons.CiwsCoordinator.disableNonExecutableMounted(mount);
         source.sendSuccess(() -> Component.literal("CIWS mode disabled on the Sable mount."), false);
         return 1;
@@ -131,7 +131,7 @@ public final class MountedSystemCommands {
             if (!ownedByCurrentPlayer(source, reference)) return fail(source, "BLOQUEADO: Radar Spear auto was cleared on the Sable hardpoint, but ship ownership is unknown or belongs to another player.");
             return fail(source, "BLOQUEADO: Sable 2.0.6 does not tick plot block entities; onboard radar tracks stay stale and the native Warium spawn requires ServerLevel. Auto mode was explicitly set false.");
         }
-        if (!ownedByCurrentPlayer(source, reference)) return fail(source, "Sable ship ownership is unknown or belongs to another player; use /cmi shipowner.");
+        if (!ownedByCurrentPlayer(source, reference)) return fail(source, "Sable Cleanup has no confirmed owner for this ship or it belongs to another player.");
         local.cmi.missiles.RadarSpearAutomation.setEnabled(blockEntity, false);
         source.sendSuccess(() -> Component.literal("Radar Spear auto mode disabled on the Sable hardpoint."), false);
         return 1;
@@ -151,7 +151,7 @@ public final class MountedSystemCommands {
         Actor actor = reference.actor(level);
         UUID player = source.getPlayerOrException().getUUID();
         if (actor.owner() == null || !actor.owner().equals(player))
-            return fail(source, "Sable ship ownership is unknown, conflicting, or belongs to another player; use /cmi shipowner.");
+            return fail(source, "Sable Cleanup has no confirmed owner for this ship or it belongs to another player.");
         var data = blockEntity.getPersistentData();
         data.putBoolean("cmiManaged", true);
         data.putUUID("cmiOwner", actor.owner());

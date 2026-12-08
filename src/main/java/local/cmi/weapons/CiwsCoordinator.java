@@ -130,9 +130,7 @@ public final class CiwsCoordinator {
             return "disable CIWS before changing the stored Sable radar reference";
         Actor mountActor = mountRef.actor(parent);
         if (mountActor.owner() == null || !mountActor.owner().equals(player))
-            return "assign this player as the Sable ship owner with /cmi shipowner first";
-        if (data.contains("cmiOwner") && (!data.hasUUID("cmiOwner") || !mountActor.owner().equals(data.getUUID("cmiOwner"))))
-            return "mount CMI owner conflicts with CmiData.ship(shipUuid)";
+            return "Sable Cleanup has no confirmed owner for this ship or it belongs to another player";
 
         var resolvedRadar = radarRef.resolve(parent).orElse(null);
         if (resolvedRadar == null || !realRadar(resolvedRadar.blockEntity()))

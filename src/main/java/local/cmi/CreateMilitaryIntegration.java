@@ -19,11 +19,12 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import com.swigbox.sablecleanup.api.SubLevelOwnerChangedEvent;
 
 @Mod(CreateMilitaryIntegration.ID)
 public final class CreateMilitaryIntegration {
     public static final String ID="create_military_integration";
-    public CreateMilitaryIntegration(){var container=ModLoadingContext.get().getActiveContainer();container.registerConfig(ModConfig.Type.SERVER,CmiConfig.SERVER_SPEC);container.getEventBus().addListener(this::configReloading);container.getEventBus().addListener(this::configUnloading);NeoForge.EVENT_BUS.addListener(this::commands);NeoForge.EVENT_BUS.addListener(this::stopped);NeoForge.EVENT_BUS.addListener(this::spawned);NeoForge.EVENT_BUS.addListener(this::explosion);NeoForge.EVENT_BUS.addListener(this::levelUnloaded);NeoForge.EVENT_BUS.addListener(this::chunkUnloaded);}
+    public CreateMilitaryIntegration(){var container=ModLoadingContext.get().getActiveContainer();container.registerConfig(ModConfig.Type.SERVER,CmiConfig.SERVER_SPEC);container.getEventBus().addListener(this::configReloading);container.getEventBus().addListener(this::configUnloading);NeoForge.EVENT_BUS.addListener(this::commands);NeoForge.EVENT_BUS.addListener(this::stopped);NeoForge.EVENT_BUS.addListener(this::spawned);NeoForge.EVENT_BUS.addListener(this::explosion);NeoForge.EVENT_BUS.addListener(this::levelUnloaded);NeoForge.EVENT_BUS.addListener(this::chunkUnloaded);NeoForge.EVENT_BUS.addListener(this::ownerChanged);}
     private void configReloading(ModConfigEvent.Reloading event){if(CreateMilitaryIntegration.ID.equals(event.getConfig().getModId())&&event.getConfig().getType()==ModConfig.Type.SERVER)ProjectExplosiveInterception.clear();}
     private void configUnloading(ModConfigEvent.Unloading event){if(CreateMilitaryIntegration.ID.equals(event.getConfig().getModId())&&event.getConfig().getType()==ModConfig.Type.SERVER)ProjectExplosiveInterception.clear();}
     private void explosion(net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event){
@@ -52,6 +53,12 @@ public final class CreateMilitaryIntegration {
     private void chunkUnloaded(ChunkEvent.Unload event){
         if(event.getLevel() instanceof ServerLevel level){local.cmi.weapons.CiwsCoordinator.clearChunk(level.dimension().location().toString(),event.getChunk().getPos());ProjectExplosiveInterception.clearChunk(level.dimension().location(),event.getChunk().getPos());}
     }
+    private void ownerChanged(SubLevelOwnerChangedEvent event){
+        ServerLevel level=event.getLevel();UUID subLevelId=event.getSubLevelId();
+        if(level==null||subLevelId==null||java.util.Objects.equals(event.getPrevious(),event.getOwner()))return;
+        Runnable invalidate=()->CombatServices.invalidateContacts(level);
+        if(level.getServer().isSameThread())invalidate.run();else level.getServer().execute(invalidate);
+    }
     private static List<? extends SubLevelAccess> loadedShips(ServerLevel level){
         var container=SubLevelContainer.getContainer(level);
         if(container==null)return List.of();
@@ -60,29 +67,24 @@ public final class CreateMilitaryIntegration {
     private void commands(RegisterCommandsEvent e){
         e.getDispatcher().register(Commands.literal("cmi").requires(s->s.hasPermission(2))
             .then(Commands.literal("claim").then(Commands.argument("pos",BlockPosArgument.blockPos()).executes(ctx->{
-                var source=ctx.getSource();var player=source.getPlayerOrException();var l=source.getLevel();var p=BlockPosArgument.getLoadedBlockPos(ctx,"pos");var be=l.getBlockEntity(p);
+                var source=ctx.getSource();var player=source.getPlayerOrException();var l=source.getLevel();var p=BlockPosArgument.getLoadedBlockPos(ctx,"pos");
+                if(!SableOwnershipAdapter.mayClaimBlock(CombatServices.sableSubLevelAt(l,p)!=null))throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(Component.literal("Sable sublevel ownership is managed by Sable Cleanup; /cmi claim only applies to world blocks")).create();
+                var be=l.getBlockEntity(p);
                 if(be==null)throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(Component.literal("No block entity at position")).create();
                 var a=CombatServices.actor(l,p);a=new Actor(player.getUUID(),a.iff(),a.platform());CmiData.get(l).claim(p,a);be.getPersistentData().putUUID("cmiOwner",player.getUUID());be.setChanged();source.sendSuccess(()->Component.literal("CMI ownership recorded"),false);return 1;
             })))
             .then(Commands.literal("ships").executes(ctx->{
-                var source=ctx.getSource();var level=source.getLevel();var ships=loadedShips(level);var data=CmiData.get(level);
+                var source=ctx.getSource();var level=source.getLevel();var ships=loadedShips(level);
                 source.sendSuccess(()->Component.literal("Loaded Sable ships: "+ships.size()),false);
-                for(var ship:ships){var owner=data.ship(ship.getUniqueId());String ownerText=owner==null||owner.owner()==null?"unowned":owner.owner().toString();String name=String.valueOf(ship.getName());source.sendSuccess(()->Component.literal(ship.getUniqueId()+" | "+name+" | owner: "+ownerText),false);}
+                for(var ship:ships){var owner=SableOwnershipAdapter.resolve(level,ship.getUniqueId());String ownerText=owner.confirmed()?owner.name()+" ("+owner.playerId()+") confirmed via "+owner.source():owner.confidence()==SableOwnershipAdapter.Confidence.PROVISIONAL?owner.name()+" ("+owner.playerId()+") provisional via "+owner.source():"unknown";String name=String.valueOf(ship.getName());source.sendSuccess(()->Component.literal(ship.getUniqueId()+" | "+name+" | owner: "+ownerText),false);}
                 return ships.size();
             }))
-            .then(Commands.literal("shipowner").then(Commands.argument("shipUuid",UuidArgument.uuid()).then(Commands.argument("ownerUuid",UuidArgument.uuid()).executes(ctx->{
-                var source=ctx.getSource();var level=source.getLevel();UUID shipId=UuidArgument.getUuid(ctx,"shipUuid"),ownerId=UuidArgument.getUuid(ctx,"ownerUuid");
-                var loaded=loadedShips(level);var ship=loaded.stream().filter(s->s.getUniqueId().equals(shipId)).findFirst().orElse(null);
-                if(ship==null){source.sendFailure(Component.literal("Sable UUID is not currently loaded: "+shipId));return 0;}
-                if(!ShipOwnership.assignLoaded(CmiData.get(level),loaded.stream().map(SubLevelAccess::getUniqueId).toList(),shipId,ownerId)){source.sendFailure(Component.literal("Could not assign CMI ownership to loaded Sable."));return 0;}
-                String name=String.valueOf(ship.getName());source.sendSuccess(()->Component.literal("CMI owner set: ship "+shipId+" ("+name+") -> "+ownerId),false);return 1;
-            }))))
             .then(Commands.literal("relation").then(Commands.argument("shipUuid",UuidArgument.uuid()).executes(ctx->{
                 var source=ctx.getSource();var level=source.getLevel();UUID shipId=UuidArgument.getUuid(ctx,"shipUuid");
                 var contact=CombatServices.resolve(level,new TargetId(TargetId.Kind.SABLE,shipId));
                 if(contact.isEmpty()){source.sendFailure(Component.literal("Sable UUID is not currently loaded: "+shipId));return 0;}
-                var player=source.getPlayerOrException();var actor=CombatServices.actor(level,player);var owner=CmiData.get(level).ship(shipId);
-                String ownerText=owner==null||owner.owner()==null?"unowned":owner.owner().toString();Relation relation=CombatServices.relation(level,actor,contact.get());
+                var player=source.getPlayerOrException();var actor=CombatServices.actor(level,player);var owner=SableOwnershipAdapter.resolve(level,shipId);
+                String ownerText=owner.confirmed()?owner.name()+" ("+owner.playerId()+") confirmed via "+owner.source():owner.confidence()==SableOwnershipAdapter.Confidence.PROVISIONAL?owner.name()+" ("+owner.playerId()+") provisional via "+owner.source():"unknown";Relation relation=CombatServices.relation(level,actor,contact.get());
                 source.sendSuccess(()->Component.literal("Sable "+shipId+" | owner: "+ownerText+" | platform: "+String.valueOf(contact.get().platform())+" | relation to you: "+relation),false);return 1;
             })))
             .then(Commands.literal("hostile").then(Commands.argument("player",EntityArgument.player()).then(Commands.argument("enabled",BoolArgumentType.bool()).executes(ctx->{

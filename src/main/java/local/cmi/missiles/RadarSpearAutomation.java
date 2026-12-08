@@ -113,9 +113,7 @@ public final class RadarSpearAutomation {
             return "disable Radar Spear auto before changing the stored Sable radar reference";
         Actor launcherActor = hardpointRef.actor(parent);
         if (launcherActor.owner() == null || !launcherActor.owner().equals(player))
-            return "assign this player as the Sable ship owner with /cmi shipowner first";
-        if (data.contains("cmiOwner") && (!data.hasUUID("cmiOwner") || !launcherActor.owner().equals(data.getUUID("cmiOwner"))))
-            return "hardpoint CMI owner conflicts with CmiData.ship(shipUuid)";
+            return "Sable Cleanup has no confirmed owner for this ship or it belongs to another player";
 
         var resolvedRadar = radarRef.resolve(parent).orElse(null);
         if (resolvedRadar == null || !realRadar(resolvedRadar.blockEntity()))

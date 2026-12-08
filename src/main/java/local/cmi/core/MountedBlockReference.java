@@ -81,24 +81,13 @@ public record MountedBlockReference(Space space, ResourceLocation dimension, UUI
         }
     }
 
-    /** Ownership for a Sable-mounted block comes only from the ship UUID's CMI record. */
+    /** Sable-mounted components inherit only a confirmed current owner from Sable Cleanup. */
     public Actor actor(ServerLevel parent) {
         Optional<Resolved> resolved = resolve(parent);
         if (resolved.isEmpty()) return new Actor(null, "", space == Space.SABLE ? shipUuid : null);
         if (space == Space.WORLD) return CombatServices.actor(resolved.get().level(), resolved.get().storedPosition());
-        Actor ship = CmiData.get(resolved.get().level()).ship(shipUuid);
-        return sableActor(shipUuid, ship, resolved.get().blockEntity().getPersistentData());
-    }
-
-    public static Actor sableActor(UUID shipUuid, Actor ship, CompoundTag blockData) {
-        if (shipUuid == null || !blockOwnerMatchesShip(blockData, ship) ||
-                (ship != null && ship.platform() != null && !shipUuid.equals(ship.platform()))) return new Actor(null, "", shipUuid);
-        return new Actor(ship == null ? null : ship.owner(), ship == null || ship.iff() == null ? "" : ship.iff(), shipUuid);
-    }
-
-    public static boolean blockOwnerMatchesShip(CompoundTag blockData, Actor ship) {
-        if (blockData == null || !blockData.contains("cmiOwner")) return true;
-        return ship != null && ship.owner() != null && blockData.hasUUID("cmiOwner") && ship.owner().equals(blockData.getUUID("cmiOwner"));
+        ServerLevel level = resolved.get().level();
+        return SableOwnershipAdapter.actor(shipUuid, SableOwnershipAdapter.resolve(level, shipUuid));
     }
 
     /** Transforms the center of a stored plot block through the ship's live pose; CMI-local coordinates must be translated first. */
