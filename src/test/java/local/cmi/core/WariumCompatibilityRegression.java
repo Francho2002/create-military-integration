@@ -1,6 +1,9 @@
 package local.cmi.core;
 
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
 import local.cmi.missiles.RadarSpearLockPolicy;
 import local.cmi.missiles.RadarSpearMode;
 import net.minecraft.nbt.CompoundTag;
@@ -12,7 +15,11 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.gui.menu.GhostItemMenu;
 import com.wariumce.block.entity.EmptyMissileHardpointBlockEntity;
+import com.wariumce.block.entity.FireSpearMissileHardpointBlockEntity;
 import com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity;
+import com.wariumce.block.entity.SeekerSpearMissileHardpointBlockEntity;
+import com.wariumce.block.entity.StrikeSpearMissileHardpointBlockEntity;
+import com.wariumce.block.entity.RotaryAutoCannonBlockEntity;
 import dev.lumareth.moremissiles.block.entity.HardpointBlockEntity;
 import dev.lumareth.moremissiles.block.entity.HunterHardpointBlockEntity;
 import dev.lumareth.moremissiles.block.entity.InternalHardpointBlockEntity;
@@ -38,6 +45,9 @@ public final class WariumCompatibilityRegression {
         nativeClassContracts();
         radarSpearComponentState();
         radarBindingRevocation();
+        nativeComponentOwnershipAndMenuContracts();
+        betterMissilesToolkitPolicy();
+        serializedOwnershipShape();
         lockFreshness();
         System.out.println("Warium compatibility regression passed: " + assertions + " assertions");
     }
@@ -137,6 +147,149 @@ public final class WariumCompatibilityRegression {
         check(!NativeRadarNetworkBinding.storedBindingIdentityMatches(binding, OWNER, OTHER, EMITTER) &&
                         !NativeRadarNetworkBinding.storedBindingIdentityMatches(binding, OWNER, CONTROLLER, OTHER),
                 "controller or radar replacement invalidates the prior physical reference");
+    }
+
+    private static void nativeComponentOwnershipAndMenuContracts() {
+        Class<?>[] captured = {
+                RadarSpearMissileHardpointBlockEntity.class, EmptyMissileHardpointBlockEntity.class,
+                FireSpearMissileHardpointBlockEntity.class, SeekerSpearMissileHardpointBlockEntity.class,
+                StrikeSpearMissileHardpointBlockEntity.class, RotaryAutoCannonBlockEntity.class,
+                RadarControlNodeBlockEntity.class, HunterHardpointBlockEntity.class,
+                InternalHardpointBlockEntity.class, WingtipHardpointBlockEntity.class
+        };
+        for (Class<?> type : captured)
+            check(NativeConfigurationService.supportsPlacementCaptureType(type),
+                    "authenticated placement capture includes the audited compatible component " + type.getSimpleName());
+        check(!NativeConfigurationService.supportsPlacementCaptureType(BlockEntity.class),
+                "generic block entities do not gain a CMI owner from placement");
+        check(NativeComponentOwnershipPolicy.betterMissilesEndpoint(RadarControlNodeBlockEntity.class) ==
+                        NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE &&
+                        NativeComponentOwnershipPolicy.betterMissilesEndpoint(HunterHardpointBlockEntity.class) ==
+                                NativeComponentOwnershipPolicy.Endpoint.HARDPOINT &&
+                        NativeComponentOwnershipPolicy.betterMissilesEndpoint(WingtipHardpointBlockEntity.class) ==
+                                NativeComponentOwnershipPolicy.Endpoint.HARDPOINT,
+                "the toolkit gate recognizes only the pinned node, hardpoint, and wingtip endpoint families");
+        check(NativeComponentOwnershipPolicy.betterMissilesEndpoint(FireSpearMissileHardpointBlockEntity.class) ==
+                        NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY &&
+                        NativeComponentOwnershipPolicy.betterMissilesEndpoint(SeekerSpearMissileHardpointBlockEntity.class) ==
+                                NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY &&
+                        NativeComponentOwnershipPolicy.betterMissilesEndpoint(StrikeSpearMissileHardpointBlockEntity.class) ==
+                                NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY &&
+                        NativeComponentOwnershipPolicy.betterMissilesEndpoint(RotaryAutoCannonBlockEntity.class) ==
+                                NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY,
+                "other captured Warium components may only receive an owner-gated native channel edit");
+        check(nativeMenuMutationMethodsPresent(),
+                "the original menu retains explicit button and save mutation boundaries for server ownership gates");
+        NativeConfigurationService.AccessFacts ownerWithoutOp = new NativeConfigurationService.AccessFacts(
+                true, true, true, true, true, true, true, true, OWNER, OWNER, true);
+        check(NativeConfigurationService.decide(ownerWithoutOp) == NativeConfigurationService.Denial.NONE,
+                "the production owner authorization path does not require an operator permission level");
+        NativeConfigurationService.AccessFacts replaced = new NativeConfigurationService.AccessFacts(
+                true, true, true, true, false, true, true, true, OWNER, OWNER, true);
+        check(NativeConfigurationService.decide(replaced) == NativeConfigurationService.Denial.COMPONENT_REPLACED,
+                "a native menu or mutation cannot continue against a replaced component instance");
+    }
+
+    private static boolean nativeMenuMutationMethodsPresent() {
+        try {
+            return RadarControlNodeMenu.class.getMethod("clickMenuButton",
+                    net.minecraft.world.entity.player.Player.class, int.class) != null &&
+                    RadarControlNodeMenu.class.getDeclaredMethod("saveData", RadarControlNodeBlockEntity.class) != null;
+        } catch (ReflectiveOperationException missingApi) {
+            return false;
+        }
+    }
+
+    private static void betterMissilesToolkitPolicy() {
+        check(BetterMissilesNativeControls.linkPair(NativeComponentOwnershipPolicy.Endpoint.RADAR,
+                        NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE, false),
+                "the original radar-to-control-node positional link is permitted only in its non-linkable target branch");
+        check(!BetterMissilesNativeControls.linkPair(NativeComponentOwnershipPolicy.Endpoint.RADAR,
+                        NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE, true),
+                "a radar source cannot be redirected through the toolkit's control-coordinate branch");
+        check(BetterMissilesNativeControls.linkPair(NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE,
+                        NativeComponentOwnershipPolicy.Endpoint.HARDPOINT, true) &&
+                        !BetterMissilesNativeControls.linkPair(NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE,
+                                NativeComponentOwnershipPolicy.Endpoint.HARDPOINT, false),
+                "the original control-node-to-linkable-hardpoint branch is preserved");
+        check(!BetterMissilesNativeControls.linkPair(NativeComponentOwnershipPolicy.Endpoint.HARDPOINT,
+                        NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE, false),
+                "a hardpoint cannot be used as a link source to reverse the native operation");
+        check(BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.RADAR, true) &&
+                        BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE, true) &&
+                        BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.HARDPOINT, true) &&
+                        BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY, true) &&
+                        !BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.UNSUPPORTED, true) &&
+                        !BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.HARDPOINT, false),
+                "native channel writes are owner-gated for every recognized linkable component, while link pairing remains narrower");
+        check(!BetterMissilesNativeControls.linkPair(NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE,
+                        NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY, true),
+                "configuration-only Warium components do not become Better Missiles control-link endpoints");
+        check(BetterMissilesNativeControls.sameConfirmedOwner(OWNER, OWNER, true, true) &&
+                        !BetterMissilesNativeControls.sameConfirmedOwner(OWNER, OTHER, true, true) &&
+                        !BetterMissilesNativeControls.sameConfirmedOwner(OWNER, OWNER, false, true) &&
+                        !BetterMissilesNativeControls.sameConfirmedOwner(null, OWNER, true, true),
+                "links require two live, authorized endpoints with the same confirmed owner");
+
+        ResourceLocation overworld = ResourceLocation.parse("minecraft:overworld");
+        BlockPos source = new BlockPos(12, 80, 24);
+        BlockPos target = new BlockPos(80, 80, 24);
+        check(session(OWNER, OWNER, overworld, overworld, source, target, 120, 121,
+                        InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, true, true),
+                "a valid distant second click remains possible within one server-side session");
+        check(!session(OWNER, OTHER, overworld, overworld, source, target, 120, 121,
+                        InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, true, true) &&
+                        !session(OWNER, OWNER, overworld, ResourceLocation.parse("minecraft:the_nether"),
+                                source, target, 120, 121, InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND,
+                                true, true, source, true, true),
+                "another player or dimension cannot reuse a pending link selection");
+        check(!session(OWNER, OWNER, overworld, overworld, source, target, 121, 121,
+                        InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, true, true) &&
+                        !session(OWNER, OWNER, overworld, overworld, source, target, 120, 121,
+                                InteractionHand.OFF_HAND, InteractionHand.MAIN_HAND, true, true, source, true, true),
+                "expired or hand-switched sessions are rejected");
+        check(!session(OWNER, OWNER, overworld, overworld, source, target, 120, 121,
+                        InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, false, source, true, true) &&
+                        !session(OWNER, OWNER, overworld, overworld, source, target, 120, 121,
+                                InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true,
+                                new BlockPos(13, 80, 24), true, true),
+                "replaced tool stacks or altered native source coordinates cannot reuse a selection");
+        check(!session(OWNER, OWNER, overworld, overworld, source, target, 120, 121,
+                        InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, false, true) &&
+                        !session(OWNER, OWNER, overworld, overworld, source, target, 120, 121,
+                                InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, true, false),
+                "an unloaded/replaced source or revoked authorization invalidates a session");
+        check(!session(OWNER, OWNER, overworld, overworld, source, source, 120, 121,
+                        InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, true, true),
+                "the source block cannot be accepted again as the second endpoint");
+    }
+
+    private static boolean session(UUID player, UUID selectedPlayer, ResourceLocation dimension,
+                                   ResourceLocation selectedDimension, BlockPos source, BlockPos target,
+                                   long now, long expiresAt, InteractionHand hand, InteractionHand selectedHand,
+                                   boolean sameToolkit, boolean toolkitPresent, BlockPos nativeSelection,
+                                   boolean sourceCurrent, boolean authorized) {
+        return BetterMissilesNativeControls.linkSessionMatchesFacts(player, selectedPlayer, dimension,
+                selectedDimension, source, source, target, now, expiresAt, hand, selectedHand, sameToolkit,
+                toolkitPresent, nativeSelection, sourceCurrent, authorized);
+    }
+
+    private static void serializedOwnershipShape() {
+        CompoundTag complete = new CompoundTag();
+        CompoundTag neoForgeData = new CompoundTag();
+        neoForgeData.putUUID("cmiOwner", OWNER);
+        neoForgeData.putString("wariumNativeField", "preserved");
+        complete.put("NeoForgeData", neoForgeData);
+        complete.putUUID("TargetShip", OTHER);
+        check(complete.getCompound("NeoForgeData").getUUID("cmiOwner").equals(OWNER) &&
+                        complete.getCompound("NeoForgeData").getString("wariumNativeField").equals("preserved"),
+                "the full serialized BlockEntity fixture retains CMI ownership and unrelated custom data in NeoForgeData");
+        LandComponentOwnership.Resolution restored = LandComponentOwnership.resolveWorld(true, false, null, "",
+                complete.getCompound("NeoForgeData"));
+        check(restored.confirmed() && OWNER.equals(restored.actor().owner()),
+                "ownership resolution uses the custom persistent-data compound restored by NeoForge");
+        check(!LandComponentOwnership.resolveWorld(true, false, null, "", complete).confirmed(),
+                "root TargetShip identity is not treated as an authenticated player owner");
     }
 
     private static void lockFreshness() {

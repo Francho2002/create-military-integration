@@ -59,6 +59,11 @@ type="required"
 versionRange="[1.0.4]"
 side="BOTH"
 [[dependencies.create_military_integration]]
+modId="more_missiles"
+type="required"
+versionRange="[1.1.0-NEOFORGE]"
+side="BOTH"
+[[dependencies.create_military_integration]]
 modId="shupapium"
 type="required"
 versionRange="[1.2.0]"

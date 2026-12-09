@@ -102,5 +102,10 @@
   "cmi.control.datalink.radar_unavailable": "El radar de la red está descargado o no es compatible.",
   "cmi.control.datalink.rejected": "Se rechazó el enlace: %s",
   "cmi.control.datalink.linked": "El componente se enlazó con la red de radar nativa seleccionada.",
-  "cmi.command.heat.updated": "Se actualizó la firma térmica explícita."
+  "cmi.command.heat.updated": "Se actualizó la firma térmica explícita.",
+  "cmi.control.bm.owner_denied": "Solo el propietario confirmado de este componente puede configurarlo.",
+  "cmi.control.bm.owner_mismatch": "El radar, el nodo de control y el hardpoint deben tener el mismo propietario confirmado.",
+  "cmi.control.bm.link_invalid": "Este vínculo no coincide con una combinación nativa de radar, nodo de control y hardpoint.",
+  "cmi.control.bm.link_source": "Iniciá el vínculo desde un radar o nodo de control compatible.",
+  "cmi.control.bm.link_expired": "La selección del vínculo caducó o cambió. Seleccioná otra vez el origen."
 }

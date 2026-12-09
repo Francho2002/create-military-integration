@@ -36,7 +36,11 @@
     "safety.BetterTargetingControllerExclusivityMixin",
     "safety.TargetAuthorizationMixin",
     "safety.NativeFireGuardMixin",
-    "safety.ShotOwnershipMixin"
+    "safety.ShotOwnershipMixin",
+    "warium.RadarToolkitAuthorizationMixin",
+    "warium.RadarControlNodeBlockAuthorizationMixin",
+    "warium.RadarControlNodeEntityAuthorizationMixin",
+    "warium.RadarControlNodeMenuAuthorizationMixin"
   ],
   "client": [
     "client.diplomacy.MyTeamScreenMixin"

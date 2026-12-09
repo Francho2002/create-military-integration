@@ -204,14 +204,11 @@ public final class NativeConfigurationService {
 
     /** Only component types whose original APIs have no player-owner field are eligible for placement capture. */
     public static boolean supportsPlacementCapture(BlockEntity component) {
-        return component instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity ||
-                component instanceof rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity ||
-                component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity ||
-                component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity ||
-                component instanceof com.happysg.radar.block.radar.plane.StationaryRadarBlockEntity ||
-                component instanceof com.happysg.radar.block.radar.bearing.RadarBearingBlockEntity ||
-                component instanceof com.happysg.radar.block.controller.networkcontroller.NetworkFiltererBlockEntity ||
-                component instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity;
+        return NativeComponentOwnershipPolicy.supportsPlacementCapture(component);
+    }
+
+    static boolean supportsPlacementCaptureType(Class<?> componentType) {
+        return NativeComponentOwnershipPolicy.supportsPlacementCapture(componentType);
     }
 
     /** Fixed profile vocabulary shared by current and future server-side configuration surfaces. */
