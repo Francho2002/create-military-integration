@@ -112,7 +112,8 @@ public abstract class BallisticSafetyMixin {
         var shell = load.shell();
         // Unknown explosive clearance is refused rather than guessed.
         boolean kinetic = SafetyAmmunition.kinetic(entity);
-        if (!kinetic || shell.muzzleSpeed() <= 0 || shell.lifetimeTicks() <= 0 || shell.lifetimeTicks() > 1200) {
+        if (!kinetic || shell.muzzleSpeed() <= 0 ||
+                !local.cmi.weapons.WeaponAdapters.validLifetime(shell.lifetimeTicks(), 1200)) {
             access.fc$fire(false);
             return;
         }

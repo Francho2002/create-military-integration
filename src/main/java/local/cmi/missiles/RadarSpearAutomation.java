@@ -93,13 +93,15 @@ public final class RadarSpearAutomation {
         if (!level.hasChunkAt(radarPos)) return "the radar chunk is not loaded";
         BlockEntity radarBe = level.getBlockEntity(radarPos);
         if (!realRadar(radarBe)) return "position is not a loaded Stationary Radar or Radar Bearing from Create: Radars";
-        if (!NativeRadarNetworkBinding.selectedNetworkIsCurrent(level, networkControllerPos, selectedNetwork, radarPos))
+        if (!NativeRadarNetworkBinding.selectedNetworkIsCurrent(level, networkControllerPos, selectedNetwork, radarPos,
+                launcherOwner.owner()))
             return "radar is no longer a member of the selected native Data Link network";
         Actor radarOwner = CombatServices.actor(level, radarPos);
         if (radarOwner.owner() == null || !radarOwner.owner().equals(launcherOwner.owner())) return "radar and hardpoint must have the same known CMI owner";
         IRadar radar = (IRadar) radarBe;
         if (!radar.isRunning()) return "the selected physical radar is not running";
-        NativeRadarNetworkBinding.write(data, level, networkControllerPos, radarPos, RADAR_DIM, RADAR_POS);
+        if (!NativeRadarNetworkBinding.write(data, level, networkControllerPos, radarPos, RADAR_DIM, RADAR_POS,
+                launcherOwner.owner())) return "controller, radar and hardpoint must retain the same confirmed owner and native network";
         data.put("cmiRadarReference", MountedBlockReference.world(level.dimension().location(), radarPos).save());
         clearLock(data);
         launcher.setChanged();
@@ -272,13 +274,13 @@ public final class RadarSpearAutomation {
         CompoundTag data = launcher.getPersistentData();
         if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new RadarBinding(null, "select a running radar in the Create: Radars Data Link network first");
         if (!level.dimension().location().toString().equals(data.getString(RADAR_DIM))) return new RadarBinding(null, "the linked radar must be in the hardpoint's current dimension");
-        if (!NativeRadarNetworkBinding.persistedNetworkIsCurrent(level, data, RADAR_DIM, RADAR_POS))
+        Actor launcherOwner = CombatServices.actor(level, hardpoint);
+        if (!NativeRadarNetworkBinding.persistedNetworkIsCurrent(level, data, RADAR_DIM, RADAR_POS, launcherOwner.owner()))
             return new RadarBinding(null, "linked radar is no longer a member of its selected native Data Link network");
         BlockPos radarPos = BlockPos.of(data.getLong(RADAR_POS));
         if (!level.hasChunkAt(radarPos)) return new RadarBinding(null, "the linked radar chunk is not loaded");
         BlockEntity radarBe = level.getBlockEntity(radarPos);
         if (!realRadar(radarBe)) return new RadarBinding(null, "the linked physical radar is missing or no longer a supported radar block");
-        Actor launcherOwner = CombatServices.actor(level, hardpoint);
         Actor radarOwner = CombatServices.actor(level, radarPos);
         if (launcherOwner.owner() == null || radarOwner.owner() == null || !launcherOwner.owner().equals(radarOwner.owner())) return new RadarBinding(null, "radar/hardpoint ownership is missing or no longer compatible");
         IRadar radar = (IRadar) radarBe;

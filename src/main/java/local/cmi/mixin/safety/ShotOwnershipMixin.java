@@ -11,7 +11,9 @@ import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContr
  "rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption",
  "riftyboi.cbcmodernwarfare.cannon_control.contraption.MountedMediumcannonContraption",
  "riftyboi.cbcmodernwarfare.cannon_control.contraption.MountedRotarycannonContraption",
- "riftyboi.cbcmodernwarfare.cannon_control.contraption.MountedMunitionsLauncherContraption"
+ "riftyboi.cbcmodernwarfare.cannon_control.contraption.MountedMunitionsLauncherContraption",
+ // CBC Warium CE overrides fireShot instead of delegating to MountedAutocannonContraption.
+ "net.ato.shupapium.cannons.MountedShupapiumACContraption"
 },remap=false)
 public abstract class ShotOwnershipMixin {
     @WrapMethod(method="fireShot")

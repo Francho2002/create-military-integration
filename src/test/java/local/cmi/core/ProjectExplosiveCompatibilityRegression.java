@@ -192,9 +192,18 @@ public final class ProjectExplosiveCompatibilityRegression {
         check(compatibility.contains("public boolean acquirable() { return false; }") &&
                 compatibility.contains("public boolean neutralizable() { return false; }"),
                 "recognition is distinct from acquisition and neutralization");
-        check(!combat.contains("projectexplosive:") && combat.contains("AbstractCannonProjectile") &&
-                combat.contains("wariumce:radar_spear_missile_projectile") && combat.contains("NeutralizationPolicy.allows(key.toString(),projectile(e))"),
-                "legacy CBC/Warium recognition is preserved and destructive permission is separately centralized");
+        boolean cbcRecognition = CombatServices.legacyProjectileClassification(
+                rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile.class, "createbigcannons:round", false);
+        boolean neoWarfareRecognition = CombatServices.legacyProjectileClassification(
+                riftyboi.cbcmodernwarfare.munitions.contraptions.MunitionsPhysicsContraptionEntity.class,
+                "cbcmodernwarfare:munitions_contraption", false);
+        boolean wariumNeutralization = CombatServices.neutralizableClassification(
+                "wariumce:radar_spear_missile_projectile", net.minecraft.world.entity.projectile.AbstractArrow.class, true);
+        check(cbcRecognition && neoWarfareRecognition && wariumNeutralization &&
+                !CombatServices.legacyProjectileClassification(net.minecraft.world.entity.projectile.AbstractArrow.class,
+                        "projectexplosive:small_bomb", true) &&
+                combat.contains("NeutralizationPolicy.allows(registryId,legacyProjectileClassification"),
+                "production keeps legacy CBC/Warium recognition distinct from centralized destructive permission");
         check(combat.contains("currentNeutralizationCandidate(level,observer,observed)") &&
                 combat.contains("return candidate!=null&&candidate.execute()") &&
                 combat.contains("NeutralizationPolicy.authorizes(") &&

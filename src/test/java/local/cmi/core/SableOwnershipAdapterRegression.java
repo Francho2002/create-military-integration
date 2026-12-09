@@ -156,7 +156,7 @@ public final class SableOwnershipAdapterRegression {
         check(combat.contains("actorWithNativeIff(subLevelId,ownership,computer.owner(),computer.iffCode())") &&
                         mounted.contains("actorWithNativeIff(shipUuid, ownership, computer.owner(), computer.iffCode())"),
                 "direct and mounted Sable ballistic computers use the guarded production IFF resolver");
-        check(combat.contains("NeutralizationPolicy.allows(key.toString(),projectile(e))") &&
+        check(combat.contains("NeutralizationPolicy.allows(registryId,legacyProjectileClassification") &&
                         !combat.contains("projectexplosive:"),
                 "entity attribution change leaves destructive permission routing separate and data-driven");
         check(ShipOwnership.ownerRelation(ownerA, ownerA, false, true) == Relation.FRIEND, "same-owner rule remains friendly");

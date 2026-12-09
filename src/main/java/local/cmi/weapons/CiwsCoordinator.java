@@ -106,15 +106,17 @@ public final class CiwsCoordinator {
         if (!level.hasChunkAt(radarPos)) return "radar chunk is not loaded";
         BlockEntity radarBe = level.getBlockEntity(radarPos);
         if (!realRadar(radarBe)) return "radar must be a Stationary Radar or Radar Bearing";
-        if (!NativeRadarNetworkBinding.selectedNetworkIsCurrent(level, networkControllerPos, selectedNetwork, radarPos))
+        if (!NativeRadarNetworkBinding.selectedNetworkIsCurrent(level, networkControllerPos, selectedNetwork, radarPos,
+                actor.owner()))
             return "radar is no longer a member of the selected native Data Link network";
         Actor radarOwner = CombatServices.actor(level, radarPos);
         if (radarOwner.owner() == null || !actor.owner().equals(radarOwner.owner())) return "radar and mount must have the same known CMI owner";
         if (!running((IRadar)radarBe)) return "radar is stopped or unavailable";
+        CompoundTag data = mount.getPersistentData();
+        if (!NativeRadarNetworkBinding.write(data, level, networkControllerPos, radarPos, RADAR_DIM, RADAR_POS, actor.owner()))
+            return "controller, radar and mount must retain the same confirmed owner and native network";
         clearLock(level, mount);
         MOTION.clearMount(level.dimension().location().toString(), mountPos.asLong());
-        CompoundTag data = mount.getPersistentData();
-        NativeRadarNetworkBinding.write(data, level, networkControllerPos, radarPos, RADAR_DIM, RADAR_POS);
         data.put("cmiRadarReference", MountedBlockReference.world(level.dimension().location(), radarPos).save());
         clearDeferred(data);
         mount.setChanged();
@@ -603,7 +605,7 @@ public final class CiwsCoordinator {
         if (shell == null) return null;
         if (!Double.isFinite(shell.muzzleSpeed()) || shell.muzzleSpeed() <= 0 || !Double.isFinite(shell.gravity()) ||
                 !Double.isFinite(shell.drag()) || shell.drag() < 0 || !Double.isFinite(shell.spawnDistance()) || shell.spawnDistance() < 0 ||
-                shell.lifetimeTicks() <= 0 || shell.lifetimeTicks() > MAX_FLIGHT_TICKS) return null;
+                !WeaponAdapters.validLifetime(shell.lifetimeTicks(), MAX_FLIGHT_TICKS)) return null;
         return shell;
     }
 
@@ -621,13 +623,14 @@ public final class CiwsCoordinator {
         CompoundTag data = mount.getPersistentData();
         if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new Binding(null, "select a running radar in the Create: Radars Data Link network first");
         if (!level.dimension().location().toString().equals(data.getString(RADAR_DIM))) return new Binding(null, "radar must be in this dimension");
-        if (!NativeRadarNetworkBinding.persistedNetworkIsCurrent(level, data, RADAR_DIM, RADAR_POS))
+        Actor owner = CombatServices.actor(level, mount.getBlockPos());
+        if (!NativeRadarNetworkBinding.persistedNetworkIsCurrent(level, data, RADAR_DIM, RADAR_POS, owner.owner()))
             return new Binding(null, "linked radar is no longer a member of its selected native Data Link network");
         BlockPos pos = BlockPos.of(data.getLong(RADAR_POS));
         if (!level.hasChunkAt(pos) || !mainLevel(level, pos)) return new Binding(null, "radar chunk missing or radar is in a Sable plot");
         BlockEntity be = level.getBlockEntity(pos);
         if (!realRadar(be)) return new Binding(null, "linked physical radar is missing");
-        Actor owner = CombatServices.actor(level, mount.getBlockPos()), radarOwner = CombatServices.actor(level, pos);
+        Actor radarOwner = CombatServices.actor(level, pos);
         if (owner.owner() == null || radarOwner.owner() == null || !owner.owner().equals(radarOwner.owner())) return new Binding(null, "radar/mount owner mismatch");
         IRadar radar = (IRadar)be;
         return running(radar) ? new Binding(radar, null) : new Binding(null, "linked radar is not running");

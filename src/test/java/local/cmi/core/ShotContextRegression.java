@@ -31,9 +31,10 @@ public final class ShotContextRegression {
         check(ownership.contains("MountedMunitionsLauncherContraption") && ownership.contains("@WrapMethod(method=\"fireShot\")"), "Neo Warfare launcher uses the authentic scoped fireShot hook");
         check(ownership.contains("ShotContext.push(CombatServices.actor(level,carrier))") && ownership.contains("finally{ShotContext.pop();}"), "launcher provenance is limited to its native shot call");
         String combat = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/core/CombatServices.java"));
-        check(main.contains("ShotContext.current()") && main.contains("CombatServices.projectile(event.getEntity())") &&
+        check(main.contains("var entity=event.getEntity();var actor=ShotContext.current()") &&
+                main.contains("attributedNativeProjectile=actor!=null&&entity instanceof net.minecraft.world.entity.projectile.Projectile") &&
                 main.contains("if(!CombatServices.recordLaunchAttribution(t,level,actor))CombatServices.clearLaunchAttribution(t)"),
-                "entity join delegates launch attribution to the identity-checked writer");
+                "entity join delegates recognized and attributed native projectiles to the identity-checked writer");
         check(combat.contains("tag.putUUID(\"cmiOwner\",actor.owner())") &&
                 combat.contains("if(actor.platform()!=null)tag.putUUID(\"cmiPlatform\",actor.platform())") &&
                 combat.contains("marker.test(tag)"), "attribution writer records owner/platform only after identity confirmation and marker acceptance");

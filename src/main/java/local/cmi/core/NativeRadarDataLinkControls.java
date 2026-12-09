@@ -173,7 +173,8 @@ public final class NativeRadarDataLinkControls {
 
         BlockPos radarPos = selectedNetwork.radarPositions().iterator().next();
         if (radarPos == null || !level.hasChunkAt(radarPos)) return fail(context, "cmi.control.datalink.radar_unavailable");
-        if (!NativeRadarNetworkBinding.selectedNetworkIsCurrent(level, pending.controllerPos(), selectedNetwork, radarPos))
+        if (!NativeRadarNetworkBinding.selectedNetworkIsCurrent(level, pending.controllerPos(), selectedNetwork, radarPos,
+                targetAuthorization.owner().owner()))
             return fail(context, "cmi.control.datalink.network_unavailable");
         BlockEntity radar = level.getBlockEntity(radarPos);
         if (!(radar instanceof StationaryRadarBlockEntity) && !(radar instanceof RadarBearingBlockEntity))

@@ -26,6 +26,11 @@ public final class WeaponAdapters {
     private WeaponAdapters() {}
     public record Velocity(float blocksPerTick, ItemStack ammunition, double spawnDistance, int lifetimeTicks, float spread) {}
 
+    /** A trajectory requires a verified, positive native lifetime within the caller's bounded horizon. */
+    public static boolean validLifetime(int lifetimeTicks, int maximumLifetimeTicks) {
+        return maximumLifetimeTicks > 0 && lifetimeTicks > 0 && lifetimeTicks <= maximumLifetimeTicks;
+    }
+
     public static Optional<Velocity> neoVelocity(PitchOrientedContraptionEntity entity) {
         if (entity.getContraption() instanceof MountedMediumcannonContraption cannon) {
             var material = ((MediumMaterialAccess) cannon).cmi$material();
@@ -95,9 +100,7 @@ public final class WeaponAdapters {
      * Rotary's stack can carry Neo Warfare's incendiary flag even when its projectile class is AP. */
     public static Optional<Velocity> ciwsVelocity(PitchOrientedContraptionEntity entity) {
         if (entity == null || entity.getContraption() == null ||
-                (entity.getContraption().getClass() != MountedMediumcannonContraption.class &&
-                 entity.getContraption().getClass() != MountedRotarycannonContraption.class &&
-                 entity.getContraption().getClass() != rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption.class)) return Optional.empty();
+                !supportsCiwsContraption(entity.getContraption().getClass())) return Optional.empty();
         var inspected = entity.getContraption().getClass() == rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption.class ? cbcVelocity(entity) : neoVelocity(entity);
         if (inspected.isEmpty() || !kinetic(entity)) return Optional.empty();
         var v = inspected.get();
@@ -114,6 +117,12 @@ public final class WeaponAdapters {
                     !riftyboi.cbcmodernwarfare.munitions.ItemStackDataUtil.getNestedFuze(v.ammunition(), level.registryAccess()).isEmpty()) return Optional.empty();
         }
         return inspected;
+    }
+
+    /** The CIWS adapter is intentionally an exact allowlist; CBC/Warium subclasses are not implied compatible. */
+    public static boolean supportsCiwsContraption(Class<?> type) {
+        return type == MountedMediumcannonContraption.class || type == MountedRotarycannonContraption.class ||
+                type == rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption.class;
     }
 
     /** Build the CIWS shell from the real loaded round and the exact native barrel walk.

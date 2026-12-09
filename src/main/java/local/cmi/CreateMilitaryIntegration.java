@@ -57,10 +57,13 @@ public final class CreateMilitaryIntegration {
                 level,actor,net.minecraft.world.phys.Vec3.atCenterOf(pos),accreditedExplosion));
     }
     private void spawned(net.neoforged.neoforge.event.entity.EntityJoinLevelEvent event){
-        var actor=ShotContext.current();if(!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)||actor==null||actor.owner()==null||!CombatServices.projectile(event.getEntity()))return;
-        var t=event.getEntity().getPersistentData();if(ShotContext.managed())t.putBoolean("cmiManagedShot",true);
+        var entity=event.getEntity();var actor=ShotContext.current();
+        boolean attributedNativeProjectile=actor!=null&&entity instanceof net.minecraft.world.entity.projectile.Projectile;
+        if(!(event.getLevel() instanceof net.minecraft.server.level.ServerLevel level)||actor==null||actor.owner()==null||
+                (!CombatServices.projectile(entity)&&!attributedNativeProjectile))return;
+        var t=entity.getPersistentData();if(ShotContext.managed())t.putBoolean("cmiManagedShot",true);
         if(!CombatServices.recordLaunchAttribution(t,level,actor))CombatServices.clearLaunchAttribution(t);
-        ProjectExplosiveInterception.captureManagedCannonShot(level,event.getEntity(),actor);
+        ProjectExplosiveInterception.captureManagedCannonShot(level,entity,actor);
     }
     private void stopped(ServerStoppedEvent event){NativeRadarDataLinkControls.clearAll();CombatServices.clear();local.cmi.weapons.CiwsCoordinator.clear();ProjectExplosiveInterception.clear();FtbDiplomacyService.clearRateLimits();local.cmi.diplomacy.FtbTerritoryAdapter.clearWarnings();}
     private void loggedOut(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event){if(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player){FtbDiplomacyService.clearRateLimit(player.getUUID());NativeRadarDataLinkControls.clear(player.getUUID());}}

@@ -105,7 +105,7 @@ public final class CiwsPolicyRegression {
             check(packaged.equals("{\"replace\":false,\"values\":[\"cbcmodernwarfare:munitions_contraption\"]}"),"final JAR has exact append-only projectile tag");
         }
         String combat=Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
-        check(combat.contains("e instanceof riftyboi.cbcmodernwarfare.munitions.contraptions.MunitionsPhysicsContraptionEntity"),"real multiblock entity remains recognized as a projectile");
+        check(combat.contains("return projectileClassification(e.getClass(),key==null?null:key.toString(),e instanceof Projectile,e.getPersistentData())"),"entity contacts use the shared production projectile classifier");
         check(coordinator.contains("CiwsPolicy.projectileId(track.trackCategory() == TrackCategory.PROJECTILE, track.id(), now, track.scannedTime())")&&coordinator.contains("level.getEntity(id)")&&coordinator.contains("CombatServices.resolve(level, new TargetId(TargetId.Kind.ENTITY, id))"),"radar UUID resolves back to live entity and current contact");
         check(coordinator.contains("CombatServices.relation(level, actor, contact)")&&coordinator.contains("CombatServices.canNeutralize(level, actor, contact)")&&coordinator.contains("CombatServices.canEngageWithoutTerritorialDefense(level, actor, contact)"),"radar classification uses generic neutralization authority or the strict PE gate, never territorial-defense combat authority");
         check(coordinator.contains("filters.cmi$scanContraptions()")&&coordinator.contains("filters.cmi$scanProjectiles()"),"CIWS reads both physical radar filters");

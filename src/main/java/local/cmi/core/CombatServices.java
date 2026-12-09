@@ -23,6 +23,9 @@ public final class CombatServices {
     private record Snapshot(long tick,List<MilitaryContact> contacts){}
     private static final Map<ServerLevel,Snapshot> CACHE=new WeakHashMap<>();
     private static final Map<ServerLevel,ReservationBook<TargetId>> RESERVED=new WeakHashMap<>();
+    private static final Set<String> WARIUM_PROJECTILE_IDS=Set.of("wariumce:fire_spear_rocket_projectile",
+            "wariumce:radar_spear_missile_projectile","wariumce:seeker_spear_missile_projectile",
+            "wariumce:large_rocket","wariumce:cluster_rocket","wariumce:ir_missile");
     private static void server(ServerLevel l){if(!l.getServer().isSameThread())throw new IllegalStateException("CMI world access off server thread");}
     public static Actor actor(ServerLevel level,BlockPos pos){
         server(level);
@@ -115,15 +118,33 @@ public final class CombatServices {
         tag.remove("cmiOwner");tag.remove("cmiIff");tag.remove("cmiPlatform");tag.remove("cmiLaunchAttributionVersion");
     }
     public static boolean projectile(Entity e){
-        if(e instanceof rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile||e instanceof riftyboi.cbcmodernwarfare.munitions.contraptions.MunitionsPhysicsContraptionEntity)return true;
-        if(!(e instanceof Projectile))return false;
-        String type=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).toString();
-        return Set.of("wariumce:fire_spear_rocket_projectile","wariumce:radar_spear_missile_projectile","wariumce:seeker_spear_missile_projectile","wariumce:large_rocket","wariumce:cluster_rocket","wariumce:ir_missile").contains(type);
+        if(e==null)return false;
+        var key=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType());
+        return projectileClassification(e.getClass(),key==null?null:key.toString(),e instanceof Projectile,e.getPersistentData());
+    }
+    /** Exact production classifier, factored so pinned CBC families can be exercised deterministically. */
+    static boolean projectileClassification(Class<?> entityClass,String registryId,boolean vanillaProjectile,
+                                            net.minecraft.nbt.CompoundTag launchData){
+        return legacyProjectileClassification(entityClass,registryId,vanillaProjectile)||
+                vanillaProjectile&&hasVersionedLaunchAttribution(launchData);
+    }
+    static boolean legacyProjectileClassification(Class<?> entityClass,String registryId,boolean vanillaProjectile){
+        if(entityClass==null)return false;
+        if(rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile.class.isAssignableFrom(entityClass)||
+                riftyboi.cbcmodernwarfare.munitions.contraptions.MunitionsPhysicsContraptionEntity.class.isAssignableFrom(entityClass))return true;
+        return vanillaProjectile&&registryId!=null&&WARIUM_PROJECTILE_IDS.contains(registryId);
+    }
+    private static boolean hasVersionedLaunchAttribution(net.minecraft.nbt.CompoundTag data){
+        return data!=null&&data.contains("cmiLaunchAttributionVersion",net.minecraft.nbt.Tag.TAG_INT)&&
+                data.getInt("cmiLaunchAttributionVersion")==1&&projectileAuthor(data)!=null;
     }
     /** Destructive permission is a separate policy from recognition and preserves the legacy whitelist. */
     public static boolean neutralizable(Entity e){
         if(e==null)return false;var key=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType());
-        return key!=null&&NeutralizationPolicy.allows(key.toString(),projectile(e));
+        return key!=null&&neutralizableClassification(key.toString(),e.getClass(),e instanceof Projectile);
+    }
+    static boolean neutralizableClassification(String registryId,Class<?> entityClass,boolean vanillaProjectile){
+        return NeutralizationPolicy.allows(registryId,legacyProjectileClassification(entityClass,registryId,vanillaProjectile));
     }
     private static MilitaryContact entity(ServerLevel l,Entity e){var a=actor(l,e);return new MilitaryContact(new TargetId(TargetId.Kind.ENTITY,e.getUUID()),e.getBoundingBox().getCenter(),e.getDeltaMovement(),e.getBoundingBox(),a.owner(),a.platform(),projectile(e),e instanceof LivingEntity&&!e.fireImmune(),l.getGameTime());}
     private static MilitaryContact ship(ServerLevel l,SubLevelAccess s){var b=s.boundingBox();var id=s.getUniqueId();var a=SableOwnershipAdapter.actor(id,SableOwnershipAdapter.resolve(l,id));return new MilitaryContact(new TargetId(TargetId.Kind.SABLE,id),Ships.boundsCenter(s),Ships.velocityAt(l,s,Ships.boundsCenter(s)),new AABB(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ()),a.owner(),id,false,CmiData.get(l).hot(id),l.getGameTime());}
@@ -446,8 +467,8 @@ public final class CombatServices {
         if(current.isEmpty())return null;
         Entity target=level.getEntity(observed.id().uuid());
         if(target==null||!target.isAlive()||target.level()!=level||level.getEntity(target.getUUID())!=target)return null;
-        boolean recognized=projectile(target);
         var key=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
+        boolean recognized=legacyProjectileClassification(target.getClass(),key==null?null:key.toString(),target instanceof Projectile);
         Actor targetActor=actor(level,target);
         boolean targetAttributed=targetActor.owner()!=null&&
                 (targetActor.historicalLaunch()||identityConfirmed(level,targetActor));
