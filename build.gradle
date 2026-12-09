@@ -14,7 +14,7 @@ if (!modsDirectory.present || !candidatesDirectory.present) throw new GradleExce
 def sourceJars = fileTree(modsDirectory.get()) {
     include 'create-*.jar', 'createbigcannons-*.jar', 'sable-neoforge-*.jar', 'cbc*.jar', 'wariumce-*.jar', 'ftb-*.jar', 'minecolonies-*.jar', 'structurize-*.jar', 'blockui-*.jar', 'domum-ornamentum-*.jar', 'architectury-*.jar', 'geckolib-*.jar', 'ritchiesprojectilelib-*.jar'
     exclude 'create-enchantment-*.jar'
-}.files + ['create_radar-5.1.3-1.21.1.jar', 'create-better-targeting-1.0.0.1.jar', 'Sable_Cleanup_0.4.0.jar'].collect { file("${candidatesDirectory.get()}/$it") }
+}.files + ['create_radar-5.1.3-1.21.1.jar', 'create-better-targeting-1.0.0.1.jar', 'Sable_Cleanup_0.4.0.jar', 'more_missiles-1.1.0-NEOFORGE.jar'].collect { file("${candidatesDirectory.get()}/$it") }
 // Nested API libraries remain external compile-only dependencies, never packaged in CMI.
 def nestedDir = layout.buildDirectory.dir('compile-nested').get().asFile
 def nestedFiles = []
@@ -214,8 +214,14 @@ tasks.register('guidedMunitionsIntegrationRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'local.cmi.weapons.GuidedMunitionsIntegrationRegression'
 }
+tasks.register('wariumCompatibilityRegression', JavaExec) {
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.cmi.core.WariumCompatibilityRegression'
+}
 // Regression entry points run as JavaExec above; this project has no JUnit engine.
 tasks.named('test', Test) { failOnNoDiscoveredTests = false }
 tasks.named('check') { dependsOn 'guidanceModeRegression', 'managedGuidanceNbtRegression', 'geometryIntersectionRegression', 'radarSpearModeRegression', 'radarSpearImpactRegression', 'radarSpearStructuralRegression', 'radarSpearBlastGeometryRegression', 'shotContextRegression', 'shipOwnershipRegression', 'sableOwnershipAdapterRegression', 'ftbDiplomacyRegression', 'ftbDiplomacyIntegrationRegression', 'ftbTerritoryRegression', 'ftbOperationalPolicyRegression', 'radarSpearLockRegression', 'ciwsPolicyRegression', 'mountedBlockReferenceRegression', 'ciwsMotionRegression', 'ciwsCoordinationRegression', 'projectExplosiveCompatibilityRegression', 'projectExplosiveInterceptionRegression', 'projectExplosivePermitRegression', 'operationalCoreRegression', 'betterTargetingIntegrationRegression', 'safetyPerformanceRegression', 'nativeConfigurationRegression', 'nativeControlsIntegrationRegression', 'cbcCompatibilityRegression', 'automaticWeaponIntegrationRegression', 'guidedMunitionsIntegrationRegression' }
+tasks.named('check') { dependsOn 'wariumCompatibilityRegression' }
 tasks.register('forbidGameExecution') { doLast { throw new GradleException('Game execution disabled in this development project.') } }
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn 'forbidGameExecution' }
