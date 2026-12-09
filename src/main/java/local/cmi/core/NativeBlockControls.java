@@ -67,7 +67,7 @@ public final class NativeBlockControls {
             tell(player, "cmi.control.denial." + authorization.denial().name().toLowerCase(Locale.ROOT));
             return;
         }
-        var current = GuidanceMode.configuration(component.getPersistentData());
+        var current = GuidanceMode.fromPersistentData(component.getPersistentData());
         if (current == GuidanceMode.Configuration.INVALID) {
             tell(player, "cmi.control.invalid_state");
             return;

@@ -42,18 +42,27 @@ public final class LauncherSupport {
             if (!(blockEntity instanceof IMunitionsLauncherBlockEntity bore)) continue;
             var info = ((MunitionsLauncherBehavior)bore.cannonBehavior()).block();
             if (!(info.state().getBlock() instanceof MunitionsLauncherGuidanceBlock)) continue;
-            if (!(info.state().getBlock() instanceof InfraredSeekerGuidanceBlock)) {
-                modes.add(GuidanceMode.Configuration.INVALID);
-                continue;
-            }
-            modes.add(seekerConfiguration(info.nbt()));
+            modes.add(configurationForGuidanceInfo(info));
         }
         return resolveConfiguration(modes);
     }
 
-    /** A missing serialized tag on an installed IR seeker means no CMI opt-in, so retain native mode. */
-    static GuidanceMode.Configuration seekerConfiguration(CompoundTag data) {
-        return GuidanceMode.configuration(data == null ? new CompoundTag() : data);
+    /** Shared production contract used by both live mode resolution and managed-loadout inspection. */
+    static GuidanceMode.Configuration configurationForGuidanceInfo(StructureBlockInfo info) {
+        if (info == null || info.state() == null) return GuidanceMode.Configuration.INVALID;
+        return configurationForGuidanceData(info.nbt(), info.state().getBlock().getClass());
+    }
+
+    /** Decode only NeoForge's nested persistent-data compound; unmanaged native guidance stays native. */
+    static GuidanceMode.Configuration configurationForGuidanceData(CompoundTag serializedBlockEntity,
+                                                                     Class<?> guidanceBlockClass) {
+        if (guidanceBlockClass == null ||
+                !MunitionsLauncherGuidanceBlock.class.isAssignableFrom(guidanceBlockClass))
+            return GuidanceMode.Configuration.INVALID;
+        GuidanceMode.Configuration mode = GuidanceMode.fromSerializedBlockEntity(serializedBlockEntity);
+        boolean cmiSupportedSeeker = InfraredSeekerGuidanceBlock.class.isAssignableFrom(guidanceBlockClass);
+        if (!cmiSupportedSeeker && mode.isManaged()) return GuidanceMode.Configuration.INVALID;
+        return mode;
     }
 
     /** Resolve a single explicit seeker only; duplicate managed seekers and invalid tags fail closed. */
@@ -103,7 +112,7 @@ public final class LauncherSupport {
             if (block instanceof BigCannonPropellantBlock && !(block instanceof ProjectileBlock)) return Optional.empty();
             if (block instanceof MunitionsLauncherThrusterBlock) thruster = true;
             if (block instanceof MunitionsLauncherGuidanceBlock) {
-                if (seeker != null || !(block instanceof InfraredSeekerGuidanceBlock ir) || info.nbt() == null) return Optional.empty();
+                if (seeker != null || !(block instanceof InfraredSeekerGuidanceBlock ir)) return Optional.empty();
                 seeker = ir; guidanceBore = behavior; guidanceInfo = info;
             }
             if (block instanceof ProjectileBlock projectile) {
@@ -119,6 +128,6 @@ public final class LauncherSupport {
         var dir = cannon.initialOrientation();
         double along = pos.getX()*dir.getStepX() + pos.getY()*dir.getStepY() + pos.getZ()*dir.getStepZ();
         return Optional.of(new Profile(material.properties().initialSpeed(), Math.max(0, along - 1), seeker,
-                guidanceBore, guidanceInfo, GuidanceMode.configuration(guidanceInfo.nbt())));
+                guidanceBore, guidanceInfo, configurationForGuidanceInfo(guidanceInfo)));
     }
 }

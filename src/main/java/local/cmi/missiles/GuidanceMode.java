@@ -6,6 +6,7 @@ import net.minecraft.nbt.Tag;
 /** Pure mode policy: ownership is intentionally not an input. */
 public final class GuidanceMode {
     public static final String CONFIGURATION = "cmiGuidanceMode";
+    public static final String NEOFORGE_DATA = "NeoForgeData";
 
     /** Persisted on the actual IR seeker; NATIVE is the conservative default. */
     public enum Configuration {
@@ -40,7 +41,8 @@ public final class GuidanceMode {
      * not consulted. A legacy true seeker flag remains an explicit interceptor opt-in; legacy false
      * and absence remain native, so old data cannot activate managed targeting during migration.
      */
-    public static Configuration configuration(CompoundTag seekerData) {
+    /** Read the direct value returned by BlockEntity.getPersistentData() or Entity.getPersistentData(). */
+    public static Configuration fromPersistentData(CompoundTag seekerData) {
         if (seekerData == null) return Configuration.INVALID;
         if (seekerData.contains(CONFIGURATION)) {
             if (!seekerData.contains(CONFIGURATION, Tag.TAG_STRING) ||
@@ -65,6 +67,18 @@ public final class GuidanceMode {
                     ? Configuration.INTERCEPTOR : Configuration.NATIVE;
         }
         return Configuration.NATIVE;
+    }
+
+    /**
+     * Read a complete serialized BlockEntity tag such as StructureBlockInfo.nbt(). NeoForge stores
+     * getPersistentData() in the nested NeoForgeData compound; sibling fields are deliberately ignored.
+     * A null tag or missing NeoForgeData means no explicit CMI configuration and therefore native mode.
+     */
+    public static Configuration fromSerializedBlockEntity(CompoundTag serializedBlockEntity) {
+        if (serializedBlockEntity == null) return Configuration.NATIVE;
+        if (!serializedBlockEntity.contains(NEOFORGE_DATA)) return Configuration.NATIVE;
+        if (!serializedBlockEntity.contains(NEOFORGE_DATA, Tag.TAG_COMPOUND)) return Configuration.INVALID;
+        return fromPersistentData(serializedBlockEntity.getCompound(NEOFORGE_DATA));
     }
 
     /** Store only the declared modes, preserving all unrelated seeker data. */

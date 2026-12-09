@@ -21,7 +21,7 @@ public final class ManagedGuidanceData {
 
     public static boolean validMode(CompoundTag data) {
         if (data == null) return false;
-        GuidanceMode.Configuration configured = GuidanceMode.configuration(data);
+        GuidanceMode.Configuration configured = GuidanceMode.fromPersistentData(data);
         if (configured == GuidanceMode.Configuration.INVALID) return false;
         if (data.contains(GuidanceMode.CONFIGURATION) &&
                 configured == GuidanceMode.Configuration.NATIVE &&
