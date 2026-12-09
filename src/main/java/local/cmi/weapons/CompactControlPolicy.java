@@ -1,13 +1,15 @@
 package local.cmi.weapons;
 
-/** Resolves the compact mount's one active controller from its persisted CIWS override. */
+import local.cmi.missiles.GuidanceMode;
+
+/** Resolves the compact mount's active controller from the current weapon and seeker setting. */
 public final class CompactControlPolicy {
     public enum Mode {
         /** Leave aiming/firing to the original controls or Better Targeting's own network. */
         NATIVE_OR_BETTER_TARGETING,
         /** Run only the explicit CMI defensive CIWS coordinator. */
         CIWS,
-        /** Preserve the existing, separately assigned guided-launcher path. */
+        /** Run the existing guided-launcher coordinator only for an explicit mode on its seeker. */
         MANAGED_GUIDED_LAUNCHER,
         /** Malformed explicit state must never fall through to another controller. */
         FAIL_CLOSED
@@ -15,22 +17,24 @@ public final class CompactControlPolicy {
 
     private CompactControlPolicy() {}
 
-    /** The active or malformed explicit mode owns the controller slot; absence/false does not. */
+    /** For a currently supported gun, an enabled or malformed CIWS value claims its controller slot. */
     public static boolean ciwsOwnsMount(boolean flagPresent, boolean flagWellTyped, boolean enabled) {
         return flagPresent && (!flagWellTyped || enabled);
     }
 
-    /** Better Targeting yields only for the exact live compact mount whose CIWS mode owns control. */
-    public static boolean suppressBetterTargetingTick(boolean exactLiveCompactMount, boolean ciwsOwnsMount) {
-        return exactLiveCompactMount && ciwsOwnsMount;
+    /** Better Targeting yields only for the exact live mount whose current CMI mode owns control. */
+    public static boolean suppressBetterTargetingTick(boolean exactLiveMount, boolean cmiOwnsMount) {
+        return exactLiveMount && cmiOwnsMount;
     }
 
-    public static Mode select(boolean ciwsFlagPresent, boolean ciwsFlagWellTyped,
-                              boolean ciwsEnabled, boolean guidedLauncher) {
-        if (ciwsFlagPresent) {
+    public static Mode select(boolean ciwsApplicable, boolean ciwsFlagPresent, boolean ciwsFlagWellTyped,
+                              boolean ciwsEnabled, GuidanceMode.Configuration guidanceMode) {
+        // A stale CIWS setting is relevant only while a currently installed supported gun can use it.
+        if (ciwsApplicable && ciwsFlagPresent) {
             if (!ciwsFlagWellTyped) return Mode.FAIL_CLOSED;
-            return ciwsEnabled ? Mode.CIWS : Mode.NATIVE_OR_BETTER_TARGETING;
+            if (ciwsEnabled) return Mode.CIWS;
         }
-        return guidedLauncher ? Mode.MANAGED_GUIDED_LAUNCHER : Mode.NATIVE_OR_BETTER_TARGETING;
+        if (guidanceMode == null || guidanceMode == GuidanceMode.Configuration.INVALID) return Mode.FAIL_CLOSED;
+        return guidanceMode.isManaged() ? Mode.MANAGED_GUIDED_LAUNCHER : Mode.NATIVE_OR_BETTER_TARGETING;
     }
 }

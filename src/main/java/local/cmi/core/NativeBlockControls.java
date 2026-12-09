@@ -7,6 +7,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.BehaviourType;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 import java.util.Locale;
+import local.cmi.missiles.GuidanceMode;
 import local.cmi.missiles.RadarSpearAutomation;
 import local.cmi.weapons.CiwsCoordinator;
 import net.minecraft.core.BlockPos;
@@ -41,12 +42,12 @@ public final class NativeBlockControls {
                 event.getUseBlock() == TriState.FALSE, event.getUseItem() == TriState.FALSE, event.getHand())) return;
         BlockEntity component = event.getLevel().getBlockEntity(event.getPos());
         Player player = event.getEntity();
-        boolean interceptor = component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity &&
+        boolean guidanceSeeker = component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity &&
                 player.isCrouching() && event.getItemStack().isEmpty();
         boolean radarSpear = (component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity ||
                 component instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity) &&
                 AllItems.WRENCH.isIn(event.getItemStack());
-        if (!interceptor && !radarSpear) return;
+        if (!guidanceSeeker && !radarSpear) return;
 
         // The seeker has no native empty-hand action. Warium reload stays untouched because it uses an empty hand;
         // the wrench context is not an interaction implemented by either Radar Spear block.
@@ -55,28 +56,33 @@ public final class NativeBlockControls {
         if (event.getLevel().isClientSide() || !(event.getLevel() instanceof ServerLevel level) ||
                 !(player instanceof ServerPlayer serverPlayer)) return;
 
-        if (interceptor) toggleInterceptor(level, serverPlayer, event.getPos(), component);
+        if (guidanceSeeker) cycleGuidanceMode(level, serverPlayer, event.getPos(), component);
         else if (player.isCrouching()) cycleRadarSpearMode(level, serverPlayer, event.getPos(), component);
         else toggleRadarSpearAuto(level, serverPlayer, event.getPos(), component);
     }
 
-    private static void toggleInterceptor(ServerLevel level, ServerPlayer player, BlockPos pos, BlockEntity component) {
+    private static void cycleGuidanceMode(ServerLevel level, ServerPlayer player, BlockPos pos, BlockEntity component) {
         var authorization = authorize(level, player, pos, component);
         if (!authorization.allowed()) {
             tell(player, "cmi.control.denial." + authorization.denial().name().toLowerCase(Locale.ROOT));
             return;
         }
-        var data = component.getPersistentData();
-        if (data.contains("cmiInterceptor") && !data.contains("cmiInterceptor", Tag.TAG_BYTE)) {
+        var current = GuidanceMode.configuration(component.getPersistentData());
+        if (current == GuidanceMode.Configuration.INVALID) {
             tell(player, "cmi.control.invalid_state");
             return;
         }
-        boolean enabled = !data.getBoolean("cmiInterceptor");
-        if (!NativeConfigurationService.persistBoolean(authorization, "cmiInterceptor", enabled)) {
+        var next = current.next();
+        if (!NativeConfigurationService.persistGuidanceMode(authorization, next)) {
             tell(player, "cmi.control.stale");
             return;
         }
-        tell(player, enabled ? "cmi.control.interceptor.on" : "cmi.control.interceptor.off");
+        tell(player, switch (next) {
+            case NATIVE -> "cmi.control.guidance.native";
+            case MANAGED -> "cmi.control.guidance.managed";
+            case INTERCEPTOR -> "cmi.control.guidance.interceptor";
+            case INVALID -> "cmi.control.invalid_state";
+        });
     }
 
     private static void cycleRadarSpearMode(ServerLevel level, ServerPlayer player, BlockPos pos, BlockEntity component) {

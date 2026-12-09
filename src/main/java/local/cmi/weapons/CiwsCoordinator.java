@@ -85,9 +85,11 @@ public final class CiwsCoordinator {
 
     private CiwsCoordinator() {}
 
-    /** A present malformed flag is controlled/fail-closed. A missing or false flag leaves native fire untouched. */
+    /** A supported currently installed compact gun is controlled when CIWS is active or malformed. */
     public static boolean controls(BlockEntity be) {
         if (!(be instanceof CompactCannonMountBlockEntity)) return false;
+        var entity = WeaponAdapters.compactContraption((CompactCannonMountBlockEntity)be);
+        if (entity == null || !WeaponAdapters.supportsCiwsContraption(entity.getContraption().getClass())) return false;
         CompoundTag tag = be.getPersistentData();
         boolean present = tag.contains(MODE);
         boolean wellTyped = !present || tag.contains(MODE, Tag.TAG_BYTE);
@@ -96,23 +98,26 @@ public final class CiwsCoordinator {
     }
 
     /**
-     * Better Targeting and CMI share one compact-mount controller slot. Yield only when the
-     * WFC's exact mount context is current, in the same server level, and explicitly CIWS-owned.
-     * CannonMountContext.isCurrent() checks hasChunkAt before getBlockEntity, so this never loads a chunk.
+     * Better Targeting and CMI share a controller slot. Yield only for an exact current compact
+     * CIWS or managed launcher, or a standard CBC launcher with an explicit managed seeker mode.
+     * CannonMountContext.isCurrent() checks hasChunkAt before resolving the block entity.
      */
     public static boolean controlsBetterTargetingTick(WeaponFiringControl wfc) {
         if (wfc == null || wfc.cannonMount == null || !(wfc.level instanceof ServerLevel level)) return false;
         CannonMountContext context = wfc.cannonMount;
-        if (context.getLevel() != level || !context.isCompact() || !context.isCurrent()) return false;
-        if (!(context.blockEntity() instanceof CompactCannonMountBlockEntity mount)) return false;
-        return CompactControlPolicy.suppressBetterTargetingTick(true, controls(mount));
+        if (context.getLevel() != level || !context.isCurrent()) return false;
+        BlockEntity mount = context.blockEntity();
+        boolean ciwsOwns = mount instanceof CompactCannonMountBlockEntity compact && controls(compact);
+        return CompactControlPolicy.suppressBetterTargetingTick(true, ciwsOwns || LauncherSupport.ownsController(mount));
     }
 
-    public static CompactControlPolicy.Mode controlMode(CompactCannonMountBlockEntity mount, boolean guidedLauncher) {
+    public static CompactControlPolicy.Mode controlMode(CompactCannonMountBlockEntity mount, boolean ciwsApplicable,
+                                                        local.cmi.missiles.GuidanceMode.Configuration guidanceMode) {
         CompoundTag data = mount.getPersistentData();
         boolean present = data.contains(MODE);
         boolean wellTyped = !present || data.contains(MODE, Tag.TAG_BYTE);
-        return CompactControlPolicy.select(present, wellTyped, present && wellTyped && data.getBoolean(MODE), guidedLauncher);
+        return CompactControlPolicy.select(ciwsApplicable, present, wellTyped,
+                present && wellTyped && data.getBoolean(MODE), guidanceMode);
     }
 
     public static String bindRadar(ServerLevel level, BlockPos mountPos, BlockPos radarPos,

@@ -1,5 +1,5 @@
 package local.cmi;
-import com.mojang.brigadier.arguments.*;
+import com.mojang.brigadier.arguments.BoolArgumentType;
 import java.util.UUID;
 import local.cmi.core.*;
 import local.cmi.diplomacy.FtbTerritoryExplosionContext;
@@ -9,8 +9,7 @@ import local.cmi.diplomacy.FtbDiplomacyService;
 import net.minecraft.commands.Commands;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.arguments.*;
-import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.commands.arguments.UuidArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.fml.common.Mod;
@@ -104,33 +103,6 @@ public final class CreateMilitaryIntegration {
                             BoolArgumentType.getBool(context,"enabled"));
                     if(!result.allowed()){source.sendFailure(Component.translatable("cmi.control.denial."+result.denial().name().toLowerCase(java.util.Locale.ROOT)));return 0;}
                     source.sendSuccess(()->Component.translatable("cmi.command.heat.updated"),false);
-                    return 1;
-                }))))
-            // Transitional only: the seeker has a native interaction; mount launch-mode selection does not yet.
-            .then(Commands.literal("interceptor").then(Commands.argument("pos",BlockPosArgument.blockPos())
-                .then(Commands.argument("enabled",BoolArgumentType.bool()).executes(context->{
-                    var source=context.getSource();
-                    var pos=BlockPosArgument.getLoadedBlockPos(context,"pos");
-                    var component=source.getLevel().getBlockEntity(pos);
-                    boolean seeker=component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity;
-                    boolean cannonMount=component instanceof rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity;
-                    boolean compactMount=component instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity;
-                    if(!NativeControlsPolicy.allowLegacyInterceptorCommand(seeker,cannonMount,compactMount)){
-                        source.sendFailure(Component.translatable("cmi.command.interceptor.unsupported"));
-                        return 0;
-                    }
-                    var player=source.getPlayerOrException();
-                    var access=NativeConfigurationService.authorize(source.getLevel(),player,
-                            MountedBlockReference.world(source.getLevel().dimension().location(),pos),component);
-                    if(!access.allowed()){
-                        source.sendFailure(Component.translatable("cmi.control.denial."+access.denial().name().toLowerCase(java.util.Locale.ROOT)));
-                        return 0;
-                    }
-                    if(!NativeConfigurationService.persistBoolean(access,"cmiInterceptor",BoolArgumentType.getBool(context,"enabled"))){
-                        source.sendFailure(Component.translatable("cmi.control.stale"));
-                        return 0;
-                    }
-                    source.sendSuccess(()->Component.translatable("cmi.command.interceptor.updated"),false);
                     return 1;
                 })))));
     }

@@ -3,6 +3,7 @@ package local.cmi.core;
 import java.util.Set;
 import java.util.UUID;
 import com.mrvew.firecontrol.ship.Ships;
+import local.cmi.missiles.GuidanceMode;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
@@ -123,11 +124,7 @@ public final class NativeConfigurationService {
         Authorization current = currentAuthorization(authorization);
         if (current == null) return false;
         BlockEntity component = current.component();
-        boolean supported = "cmiInterceptor".equals(key) &&
-                (component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity ||
-                        component instanceof rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity ||
-                        component instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity) ||
-                "cmiManaged".equals(key) && (component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity ||
+        boolean supported = "cmiManaged".equals(key) && (component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity ||
                         component instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity);
         if (!supported || component.isRemoved() || component.getLevel() == null ||
                 !(component.getLevel() instanceof ServerLevel level) || !level.getServer().isSameThread()) return false;
@@ -135,6 +132,21 @@ public final class NativeConfigurationService {
         if ("cmiManaged".equals(key) && data.contains("cmiRadarAuto") &&
                 (!data.contains("cmiRadarAuto", net.minecraft.nbt.Tag.TAG_BYTE) || data.getBoolean("cmiRadarAuto"))) return false;
         if (!writeBooleanValue(data, key, value)) return false;
+        component.setChanged();
+        sync(component);
+        return true;
+    }
+
+    /** Persist a typed guidance choice on the exact currently authorized infrared seeker. */
+    public static boolean persistGuidanceMode(Authorization authorization, GuidanceMode.Configuration mode) {
+        if (mode == null || mode == GuidanceMode.Configuration.INVALID) return false;
+        Authorization current = currentAuthorization(authorization);
+        if (current == null || !(current.component() instanceof
+                riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity component) ||
+                component.isRemoved() || !(component.getLevel() instanceof ServerLevel level) ||
+                level.getServer() == null || !level.getServer().isSameThread()) return false;
+        var data = component.getPersistentData();
+        if (!GuidanceMode.storeConfiguration(data, mode)) return false;
         component.setChanged();
         sync(component);
         return true;

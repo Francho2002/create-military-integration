@@ -36,12 +36,6 @@ public final class NativeControlsIntegrationRegression {
         check(NativeControlsPolicy.validCiwsSetting(0, 0) && NativeControlsPolicy.validCiwsSetting(0, 1) &&
                         !NativeControlsPolicy.validCiwsSetting(1, 1) && !NativeControlsPolicy.validCiwsSetting(0, 2),
                 "Create value settings accept only the two declared CIWS states");
-        check(!NativeControlsPolicy.allowLegacyInterceptorCommand(true, false, false) &&
-                        NativeControlsPolicy.allowLegacyInterceptorCommand(false, true, false) &&
-                        NativeControlsPolicy.allowLegacyInterceptorCommand(false, false, true) &&
-                        !NativeControlsPolicy.allowLegacyInterceptorCommand(false, false, false),
-                "the retained interceptor command is restricted to mount types without native selection controls");
-
         CompoundTag spear = new CompoundTag();
         check(NativeControlsPolicy.nextRadarSpearMode(spear) == NativeControlsPolicy.RadarSpearMode.DIRECT_SABLE,
                 "a new hardpoint advances from native Warium mode to the first existing managed profile");
@@ -123,9 +117,10 @@ public final class NativeControlsIntegrationRegression {
         check(controls.contains("NativeConfigurationService.authorize") && controls.contains("CiwsCoordinator.enableError") &&
                         controls.contains("CiwsCoordinator.setEnabled") && controls.contains("mount.sendData()"),
                 "CIWS value-box changes reauthorize server-side readiness and synchronize the confirmed state");
-        check(controls.contains("RadarSpearAutomation.enableError") && controls.contains("RadarSpearAutomation.setEnabled") &&
+        check(controls.contains("cycleGuidanceMode") && controls.contains("persistGuidanceMode") &&
+                        controls.contains("RadarSpearAutomation.enableError") && controls.contains("RadarSpearAutomation.setEnabled") &&
                         controls.contains("persistRadarSpearProfile") && controls.contains("persistBoolean"),
-                "interceptor and Radar Spear controls reuse typed persistence and current automation gates");
+                "the seeker and Radar Spear controls reuse typed persistence and current automation gates");
         check(links.contains("RadarDataLinkRegistry.register") && links.contains("RadarDataLinkInteractionRegistry.register") &&
                         links.contains("NativeConfigurationService.authorize") && links.contains("selectedEndpointStillValid") &&
                         links.contains("RadarNetworkApi.getNetworkView") && links.contains("NativeRadarNetworkBinding.selectedNetworkIsCurrent"),
@@ -163,9 +158,10 @@ public final class NativeControlsIntegrationRegression {
         Pattern pattern = Pattern.compile("Commands\\.literal\\(\"([^\"]+)\"\\)");
         Matcher matcher = pattern.matcher(integration);
         while (matcher.find()) commandNames.add(matcher.group(1));
-        check(commandNames.equals(Set.of("cmi", "heat", "interceptor")) && !Files.exists(Path.of(mounted)) &&
-                        integration.contains("NativeControlsPolicy.allowLegacyInterceptorCommand"),
-                "diagnostic/replaced commands are retired; heat and mount-only interceptor remain documented debt");
+        check(commandNames.equals(Set.of("cmi", "heat")) && !Files.exists(Path.of(mounted)) &&
+                        !integration.contains("Commands.literal(\"interceptor\")") &&
+                        !integration.contains("allowLegacyInterceptorCommand"),
+                "diagnostic commands and the replaced interceptor command are retired; heat is the sole temporary command");
         System.out.println("Native controls integration regression passed: " + assertions + " deterministic assertions");
     }
 

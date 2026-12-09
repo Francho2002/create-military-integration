@@ -67,8 +67,9 @@
   "cmi.control.ciws.enabled": "CIWS activado.",
   "cmi.control.ciws.disabled": "CIWS desactivado; se limpiaron los bloqueos y reservas temporales.",
   "cmi.control.ciws.enable_rejected": "No se activó CIWS: la montura, el arma, el radar o las comprobaciones de seguridad no están listos.",
-  "cmi.control.interceptor.on": "Modo interceptor infrarrojo activado.",
-  "cmi.control.interceptor.off": "Modo interceptor infrarrojo desactivado.",
+  "cmi.control.guidance.native": "El buscador infrarrojo volvió al guiado nativo.",
+  "cmi.control.guidance.managed": "Se activó el guiado infrarrojo gestionado por CMI.",
+  "cmi.control.guidance.interceptor": "Se activó el modo interceptor infrarrojo de CMI.",
   "cmi.control.spear.native": "Radar Spear volvió al modo nativo de Warium.",
   "cmi.control.spear.direct": "Radar Spear seleccionó el perfil Sable directo existente.",
   "cmi.control.spear.explosive": "Radar Spear seleccionó el perfil Sable explosivo existente.",
@@ -101,7 +102,5 @@
   "cmi.control.datalink.radar_unavailable": "El radar de la red está descargado o no es compatible.",
   "cmi.control.datalink.rejected": "Se rechazó el enlace: %s",
   "cmi.control.datalink.linked": "El componente se enlazó con la red de radar nativa seleccionada.",
-  "cmi.command.heat.updated": "Se actualizó la firma térmica explícita.",
-  "cmi.command.interceptor.unsupported": "Este comando temporal solo admite monturas de lanzamiento CBC. Para el buscador infrarrojo, usá su interacción contextual.",
-  "cmi.command.interceptor.updated": "Se actualizó el modo interceptor de la montura CBC."
+  "cmi.command.heat.updated": "Se actualizó la firma térmica explícita."
 }

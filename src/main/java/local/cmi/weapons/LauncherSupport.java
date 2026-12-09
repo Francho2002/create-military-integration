@@ -1,9 +1,12 @@
 package local.cmi.weapons;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
+import local.cmi.missiles.GuidanceMode;
 import local.cmi.mixin.weapons.LauncherMaterialAccess;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 import rbasamoyai.createbigcannons.cannon_control.contraption.PitchOrientedContraptionEntity;
@@ -20,13 +23,67 @@ import riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.propul
 public final class LauncherSupport {
     private LauncherSupport() {}
     public record Profile(float initialSpeed, double spawnDistance, InfraredSeekerGuidanceBlock seeker,
-                          MunitionsLauncherBehavior guidanceBore, StructureBlockInfo guidanceInfo) {}
+                          MunitionsLauncherBehavior guidanceBore, StructureBlockInfo guidanceInfo,
+                          GuidanceMode.Configuration mode) {}
     public static boolean isLauncher(PitchOrientedContraptionEntity entity) {
-        return entity.getContraption() instanceof MountedMunitionsLauncherContraption;
+        return entity != null && entity.getContraption() instanceof MountedMunitionsLauncherContraption;
+    }
+
+    /**
+     * Read only the actual seeker installed in the live launcher contraption. Invalid settings retain
+     * CMI's controller slot but do not produce an action; mount-side historical booleans are ignored.
+     */
+    public static GuidanceMode.Configuration configurationMode(PitchOrientedContraptionEntity entity) {
+        if (!isLauncher(entity))
+            return GuidanceMode.Configuration.NATIVE;
+        var cannon = (MountedMunitionsLauncherContraption)entity.getContraption();
+        List<GuidanceMode.Configuration> modes = new ArrayList<>();
+        for (var blockEntity : cannon.presentBlockEntities.values()) {
+            if (!(blockEntity instanceof IMunitionsLauncherBlockEntity bore)) continue;
+            var info = ((MunitionsLauncherBehavior)bore.cannonBehavior()).block();
+            if (!(info.state().getBlock() instanceof MunitionsLauncherGuidanceBlock)) continue;
+            if (!(info.state().getBlock() instanceof InfraredSeekerGuidanceBlock)) {
+                modes.add(GuidanceMode.Configuration.INVALID);
+                continue;
+            }
+            modes.add(seekerConfiguration(info.nbt()));
+        }
+        return resolveConfiguration(modes);
+    }
+
+    /** A missing serialized tag on an installed IR seeker means no CMI opt-in, so retain native mode. */
+    static GuidanceMode.Configuration seekerConfiguration(CompoundTag data) {
+        return GuidanceMode.configuration(data == null ? new CompoundTag() : data);
+    }
+
+    /** Resolve a single explicit seeker only; duplicate managed seekers and invalid tags fail closed. */
+    static GuidanceMode.Configuration resolveConfiguration(List<GuidanceMode.Configuration> modes) {
+        if (modes == null) return GuidanceMode.Configuration.INVALID;
+        GuidanceMode.Configuration selected = GuidanceMode.Configuration.NATIVE;
+        boolean managedIntent = false;
+        for (GuidanceMode.Configuration mode : modes) {
+            if (mode == null || mode == GuidanceMode.Configuration.INVALID) return GuidanceMode.Configuration.INVALID;
+            if (!mode.isManaged()) continue;
+            if (managedIntent || modes.size() != 1) return GuidanceMode.Configuration.INVALID;
+            selected = mode;
+            managedIntent = true;
+        }
+        return selected;
+    }
+
+    /** Whether this exact CBC mount has explicit CMI guidance configured on its loaded seeker. */
+    public static boolean ownsController(net.minecraft.world.level.block.entity.BlockEntity mount) {
+        PitchOrientedContraptionEntity entity = mount instanceof
+                riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity compact
+                ? WeaponAdapters.compactContraption(compact)
+                : mount instanceof rbasamoyai.createbigcannons.cannon_control.cannon_mount.CannonMountBlockEntity standard
+                        ? standard.getContraption() : null;
+        return configurationMode(entity).ownsController();
     }
     /** Only a single IR seeker and an inert complete warhead are accepted. Native fireShot validates the full assembly. */
     public static Optional<Profile> inspect(ServerLevel level, PitchOrientedContraptionEntity entity) {
-        if (!(entity.getContraption() instanceof MountedMunitionsLauncherContraption cannon) || cannon.getStartPos() == null) return Optional.empty();
+        if (!isLauncher(entity) || !(entity.getContraption() instanceof MountedMunitionsLauncherContraption cannon) ||
+                cannon.getStartPos() == null) return Optional.empty();
         var material = ((LauncherMaterialAccess)cannon).cmi$material();
         if (material == null) return Optional.empty();
         var warhead = new ArrayList<StructureBlockInfo>();
@@ -61,6 +118,7 @@ public final class LauncherSupport {
         if (i == 256 || !complete || !thruster || seeker == null) return Optional.empty();
         var dir = cannon.initialOrientation();
         double along = pos.getX()*dir.getStepX() + pos.getY()*dir.getStepY() + pos.getZ()*dir.getStepZ();
-        return Optional.of(new Profile(material.properties().initialSpeed(), Math.max(0, along - 1), seeker, guidanceBore, guidanceInfo));
+        return Optional.of(new Profile(material.properties().initialSpeed(), Math.max(0, along - 1), seeker,
+                guidanceBore, guidanceInfo, GuidanceMode.configuration(guidanceInfo.nbt())));
     }
 }

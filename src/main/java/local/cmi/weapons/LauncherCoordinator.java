@@ -19,11 +19,19 @@ import riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidan
 public final class LauncherCoordinator {
     private LauncherCoordinator() {}
     public static void tick(ServerLevel level, PitchOrientedContraptionEntity entity, BlockEntity mount) {
+        tick(level, entity, mount, LauncherSupport.configurationMode(entity));
+    }
+
+    public static void tick(ServerLevel level, PitchOrientedContraptionEntity entity, BlockEntity mount,
+                            local.cmi.missiles.GuidanceMode.Configuration configuredMode) {
         if (entity == null || entity.isStalled() || !LauncherSupport.isLauncher(entity)) return;
+        if (configuredMode == null || !configuredMode.isManaged()) return;
         if (!(mount instanceof CompactCannonMountBlockEntity) && !(mount instanceof CannonMountBlockEntity)) return;
         var loaded = LauncherSupport.inspect(level, entity);
         if (loaded.isEmpty()) return;
         var profile = loaded.get();
+        if (profile.mode() != configuredMode || !profile.mode().isManaged()) return;
+        boolean interceptor = profile.mode() == local.cmi.missiles.GuidanceMode.Configuration.INTERCEPTOR;
         if (!Float.isFinite(profile.initialSpeed()) || profile.initialSpeed() < 0) return;
         var actor = CombatServices.actor(level, mount.getBlockPos());
         if (actor == null || actor.owner() == null) return;
@@ -31,7 +39,6 @@ public final class LauncherCoordinator {
         Vec3 pivot = Ships.vec(aim.pivot());
         Vec3 barrel = Ships.vec(aim.barrel());
         var ship = Ships.containing(level, mount.getBlockPos());
-        boolean interceptor = mount.getPersistentData().getBoolean("cmiInterceptor");
         for (var snapshot : CombatServices.contacts(level)) {
             var current = CombatServices.resolve(level, snapshot.id());
             if (current.isEmpty()) continue;
@@ -69,6 +76,7 @@ public final class LauncherCoordinator {
             var data = blockEntity.getPersistentData();
             data.putBoolean("cmiManagedGuidance", true);
             data.putBoolean("cmiDesignated", true);
+            // The launched mode comes from this shot's actual seeker, never the old mount tag.
             data.putBoolean("cmiInterceptor", interceptor);
             data.putUUID("cmiTargetId", contact.id().uuid());
             data.putString("cmiTargetKind", contact.id().kind().name());

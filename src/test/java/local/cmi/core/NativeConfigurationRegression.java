@@ -167,9 +167,9 @@ public final class NativeConfigurationRegression {
         Pattern pattern = Pattern.compile("Commands\\.literal\\(\\\"([^\\\"]+)\\\"\\)");
         Matcher matcher = pattern.matcher(source);
         while (matcher.find()) commands.add(matcher.group(1));
-        check(commands.equals(Set.of("cmi", "heat", "interceptor")) &&
+        check(commands.equals(Set.of("cmi", "heat")) &&
                         !Files.exists(Path.of("src/main/java/local/cmi/MountedSystemCommands.java")),
-                "only the explicitly transitional thermal and mount-interceptor settings remain registered");
+                "only the explicitly transitional thermal command remains registered");
         BlockPos historicalPosition = new BlockPos(7, 71, 11);
         CompoundTag legacyRoot = new CompoundTag();
         CompoundTag legacyClaim = new CompoundTag();

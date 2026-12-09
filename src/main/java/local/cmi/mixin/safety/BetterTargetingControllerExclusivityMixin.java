@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Better Targeting's WeaponFiringControl mixin treats a true tick result as ownership of that WFC
- * tick and cancels the underlying tick. Scope that handoff only to the exact live CIWS compact mount.
+ * tick and cancels the underlying tick. Scope the handoff to an exact live mount controlled by CMI.
  */
 @Mixin(value = ComputerFireControl.class, remap = false)
 public abstract class BetterTargetingControllerExclusivityMixin {
@@ -19,7 +19,7 @@ public abstract class BetterTargetingControllerExclusivityMixin {
             "Lcom/mrvew/firecontrol/control/FireControlAccess;)Z";
 
     @Inject(method = TICK, at = @At("HEAD"), cancellable = true, require = 1, expect = 1, remap = false)
-    private static void cmi$yieldToCiws(WeaponFiringControl wfc, FireControlAccess access,
+    private static void cmi$yieldToCmiMountController(WeaponFiringControl wfc, FireControlAccess access,
             CallbackInfoReturnable<Boolean> result) {
         if (CiwsCoordinator.controlsBetterTargetingTick(wfc)) result.setReturnValue(true);
     }

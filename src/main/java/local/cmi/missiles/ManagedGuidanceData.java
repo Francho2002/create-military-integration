@@ -20,6 +20,14 @@ public final class ManagedGuidanceData {
     }
 
     public static boolean validMode(CompoundTag data) {
+        if (data == null) return false;
+        GuidanceMode.Configuration configured = GuidanceMode.configuration(data);
+        if (configured == GuidanceMode.Configuration.INVALID) return false;
+        if (data.contains(GuidanceMode.CONFIGURATION) &&
+                configured == GuidanceMode.Configuration.NATIVE &&
+                ((data.contains(MARKER, net.minecraft.nbt.Tag.TAG_BYTE) && data.getBoolean(MARKER)) ||
+                        (data.contains(DESIGNATED, net.minecraft.nbt.Tag.TAG_BYTE) && data.getBoolean(DESIGNATED))))
+            return false;
         for (String key : new String[]{MARKER, DESIGNATED, INTERCEPTOR}) {
             // A malformed mode marker is ambiguous: keep control rather than fall back to native targeting.
             if (data.contains(key) && !data.contains(key, net.minecraft.nbt.Tag.TAG_BYTE)) return false;

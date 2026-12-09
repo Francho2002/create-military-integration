@@ -4,6 +4,7 @@ import com.mrvew.firecontrol.ballistics.V3;
 import java.util.List;
 import java.util.UUID;
 import local.cmi.core.NativeControlsPolicy;
+import local.cmi.missiles.GuidanceMode;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
@@ -30,20 +31,26 @@ public final class AutomaticWeaponIntegrationRegression {
     }
 
     private static void controllerExclusivity() {
-        check(CompactControlPolicy.select(false, true, false, false) == CompactControlPolicy.Mode.NATIVE_OR_BETTER_TARGETING,
-                "an unconfigured cannon remains under its native controls or Better Targeting");
-        check(CompactControlPolicy.select(true, true, false, false) == CompactControlPolicy.Mode.NATIVE_OR_BETTER_TARGETING,
-                "explicit CIWS off returns authority to native controls or Better Targeting");
-        check(CompactControlPolicy.select(true, true, true, false) == CompactControlPolicy.Mode.CIWS,
-                "explicit CIWS on selects the defensive coordinator exclusively");
-        check(CompactControlPolicy.select(true, false, true, false) == CompactControlPolicy.Mode.FAIL_CLOSED,
-                "malformed CIWS state cannot fall through to a different controller");
-        check(CompactControlPolicy.select(false, true, false, true) == CompactControlPolicy.Mode.MANAGED_GUIDED_LAUNCHER,
-                "the separately assigned guided-launcher path remains available absent an override");
-        check(CompactControlPolicy.select(true, true, false, true) == CompactControlPolicy.Mode.NATIVE_OR_BETTER_TARGETING,
-                "explicit CIWS-off state suppresses CMI launcher automation too");
-        check(CompactControlPolicy.select(true, true, true, true) == CompactControlPolicy.Mode.CIWS,
-                "CIWS state never dispatches a second launcher controller");
+        var nativeMode = GuidanceMode.Configuration.NATIVE;
+        var managedMode = GuidanceMode.Configuration.MANAGED;
+        check(CompactControlPolicy.select(false, false, true, false, nativeMode) == CompactControlPolicy.Mode.NATIVE_OR_BETTER_TARGETING,
+                "an unconfigured launcher remains under native controls or Better Targeting");
+        check(CompactControlPolicy.select(true, true, true, false, nativeMode) == CompactControlPolicy.Mode.NATIVE_OR_BETTER_TARGETING,
+                "CIWS explicitly off returns an unconfigured gun to native controls");
+        check(CompactControlPolicy.select(true, true, true, true, nativeMode) == CompactControlPolicy.Mode.CIWS,
+                "an applicable, explicitly enabled CIWS selects its coordinator exclusively");
+        check(CompactControlPolicy.select(true, true, false, true, nativeMode) == CompactControlPolicy.Mode.FAIL_CLOSED,
+                "malformed CIWS data blocks a currently compatible gun");
+        check(CompactControlPolicy.select(false, false, true, false, managedMode) == CompactControlPolicy.Mode.MANAGED_GUIDED_LAUNCHER,
+                "explicit seeker mode owns the launcher without requiring a mount-side setting");
+        check(CompactControlPolicy.select(true, true, true, false, managedMode) == CompactControlPolicy.Mode.MANAGED_GUIDED_LAUNCHER,
+                "a historical CIWS-off setting cannot suppress a subsequently installed guided launcher");
+        check(CompactControlPolicy.select(false, true, true, false, managedMode) == CompactControlPolicy.Mode.MANAGED_GUIDED_LAUNCHER,
+                "a historical CIWS-on setting is ignored when the currently installed launcher is not CIWS-compatible");
+        check(CompactControlPolicy.select(true, true, true, true, managedMode) == CompactControlPolicy.Mode.CIWS,
+                "a compatible explicitly enabled CIWS retains exclusive priority");
+        check(CompactControlPolicy.select(false, false, false, false, GuidanceMode.Configuration.INVALID) == CompactControlPolicy.Mode.FAIL_CLOSED,
+                "malformed seeker mode cannot silently fall through to native guidance");
         check(!CompactControlPolicy.ciwsOwnsMount(false, true, false) &&
                         !CompactControlPolicy.ciwsOwnsMount(true, true, false) &&
                         CompactControlPolicy.ciwsOwnsMount(true, true, true),
@@ -58,7 +65,11 @@ public final class AutomaticWeaponIntegrationRegression {
         check(!CompactControlPolicy.suppressBetterTargetingTick(false, true),
                 "an unloaded, replaced, or non-current mount context cannot suppress another WFC");
         check(!CompactControlPolicy.suppressBetterTargetingTick(true, false),
-                "Better Targeting resumes when CIWS is absent or explicitly disabled");
+                "Better Targeting resumes when neither CIWS nor a managed seeker owns the mount");
+        check(CompactControlPolicy.suppressBetterTargetingTick(true, GuidanceMode.Configuration.MANAGED.ownsController()),
+                "Better Targeting yields to an explicitly managed seeker mode");
+        check(CompactControlPolicy.suppressBetterTargetingTick(true, GuidanceMode.Configuration.INVALID.ownsController()),
+                "invalid explicit seeker data blocks a competing controller");
         check(CompactControlPolicy.suppressBetterTargetingTick(true,
                         CompactControlPolicy.ciwsOwnsMount(true, false, false)),
                 "a malformed explicit mode prevents competing Better Targeting actuation");
@@ -134,8 +145,9 @@ public final class AutomaticWeaponIntegrationRegression {
                 "src/main/java/local/cmi/weapons/CompactCoordinator.java"));
         check(!compact.contains("CombatServices.contacts(level)") && !compact.contains("new FiringSolver"),
                 "the compact tick no longer runs a second general target scan and ballistic solver");
-        check(compact.contains("CiwsCoordinator.controlMode(mount, guidedLauncher)"),
-                "the production tick dispatches through the tested exclusive mode policy");
+        check(compact.contains("CiwsCoordinator.controlMode(mount, ciwsApplicable, guidanceMode)") &&
+                        compact.contains("LauncherSupport.configurationMode(entity)"),
+                "the production tick uses the actual loaded seeker and applicable current weapon family");
         String guard = java.nio.file.Files.readString(java.nio.file.Path.of(
                 "src/main/java/local/cmi/mixin/safety/CiwsFireGuardMixin.java"));
         check(guard.contains("MountedBigCannonContraption") && guard.contains("MountedAutocannonContraption") &&

@@ -20,7 +20,7 @@ public final class ShipOwnershipRegression {
 
         String commands=Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
         String combat=Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
-        check(commands.contains("Commands.literal(\"heat\")")&&commands.contains("Commands.literal(\"interceptor\")")&&!commands.contains("Commands.literal(\"ships\")"),"diagnostic ship enumeration is retired; only thermal and CBC mount-interceptor settings remain transitional");
+        check(commands.contains("Commands.literal(\"heat\")")&&!commands.contains("Commands.literal(\"interceptor\")")&&!commands.contains("Commands.literal(\"ships\")"),"diagnostic ship enumeration and interceptor command are retired; only thermal settings remain transitional");
         check(!commands.contains("Commands.literal(\"shipowner\")"),"Sable owner assignment command is removed");
         check(!commands.contains("Commands.literal(\"hostile\")")&&!commands.contains("Commands.literal(\"hostileuuid\")"),"legacy CMI hostility commands are removed");
         check(!commands.contains("Commands.literal(\"relation\")")&&!commands.contains("Commands.literal(\"claim\")"),"relation diagnostics and manual claims are removed");

@@ -67,8 +67,9 @@
   "cmi.control.ciws.enabled": "CIWS enabled.",
   "cmi.control.ciws.disabled": "CIWS disabled; temporary locks and reservations cleared.",
   "cmi.control.ciws.enable_rejected": "CIWS was not enabled: its current mount, weapon, radar, or safety checks are not ready.",
-  "cmi.control.interceptor.on": "Infrared interceptor mode enabled.",
-  "cmi.control.interceptor.off": "Infrared interceptor mode disabled.",
+  "cmi.control.guidance.native": "Infrared seeker returned to native guidance.",
+  "cmi.control.guidance.managed": "CMI infrared guidance enabled.",
+  "cmi.control.guidance.interceptor": "CMI infrared interceptor enabled.",
   "cmi.control.spear.native": "Radar Spear returned to native Warium mode.",
   "cmi.control.spear.direct": "Radar Spear selected the existing direct Sable profile.",
   "cmi.control.spear.explosive": "Radar Spear selected the existing explosive Sable profile.",
@@ -101,7 +102,5 @@
   "cmi.control.datalink.radar_unavailable": "The selected network radar is unloaded or unsupported.",
   "cmi.control.datalink.rejected": "The link was rejected: %s",
   "cmi.control.datalink.linked": "The component was linked to the selected native radar network.",
-  "cmi.command.heat.updated": "The explicit thermal signature was updated.",
-  "cmi.command.interceptor.unsupported": "This temporary command only supports CBC launch mounts. Use the seeker interaction for an infrared seeker.",
-  "cmi.command.interceptor.updated": "The CBC mount interceptor mode was updated."
+  "cmi.command.heat.updated": "The explicit thermal signature was updated."
 }

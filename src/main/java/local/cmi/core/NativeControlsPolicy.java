@@ -16,10 +16,6 @@ public final class NativeControlsPolicy {
 
     public static boolean validCiwsSetting(int row, int value) { return row == 0 && (value == 0 || value == 1); }
 
-    public static boolean allowLegacyInterceptorCommand(boolean infraredSeeker, boolean cannonMount, boolean compactMount) {
-        return !infraredSeeker && (cannonMount || compactMount);
-    }
-
     public static RadarSpearMode nextRadarSpearMode(CompoundTag data) {
         if (data == null) return RadarSpearMode.INVALID;
         if (data.contains("cmiRadarAuto") && (!data.contains("cmiRadarAuto", Tag.TAG_BYTE) || data.getBoolean("cmiRadarAuto")))
