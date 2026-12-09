@@ -99,12 +99,21 @@ public final class WariumStructuralProtectionRegression {
         var malformedTag = new net.minecraft.nbt.CompoundTag();
         malformedTag.putUUID("cmiOwner", historicalAuthor);
         check(NativeExplosionProtection.selectSourceAuthor(malformedTag, nativeActor, true) == null);
-        check(NativeExplosionProtection.selectSourceAuthor(malformedTag, matchingNativeActor, true)
-                .equals(matchingNativeActor));
+        check(NativeExplosionProtection.selectSourceAuthor(malformedTag, matchingNativeActor, true) == null);
         check(NativeExplosionProtection.selectSourceAuthor(new net.minecraft.nbt.CompoundTag(),
                 nativeActor, true).equals(nativeActor));
         check(NativeExplosionProtection.selectSourceAuthor(new net.minecraft.nbt.CompoundTag(),
                 nativeActor, false) == null);
+        var unknownVersionTag = historicalTag.copy();
+        unknownVersionTag.putInt("cmiLaunchAttributionVersion", 2);
+        check(NativeExplosionProtection.selectSourceAuthor(unknownVersionTag, matchingNativeActor, true) == null);
+        var partialIffTag = new net.minecraft.nbt.CompoundTag();
+        partialIffTag.putString("cmiIff", "UNIT-7");
+        check(NativeExplosionProtection.selectSourceAuthor(partialIffTag, matchingNativeActor, true) == null);
+        check(NativeExplosionProtection.selectSourceAuthor(historicalTag, matchingNativeActor, true)
+                .equals(historicalActor));
+        check(NativeExplosionProtection.selectSourceAuthor(historicalTag, matchingNativeActor, false)
+                .equals(historicalActor));
         check(FtbTerritoryAdapter.protectsNativeExplosion(unclaimed, false) == false);
         check(FtbTerritoryAdapter.protectsNativeExplosion(own, false));
         check(FtbTerritoryAdapter.protectsNativeExplosion(ally, false));
@@ -154,15 +163,51 @@ public final class WariumStructuralProtectionRegression {
         check(WariumWorldMutationProtection.budgetAvailable(0,
                 WariumWorldMutationProtection.MAX_TERRITORY_CHUNKS, true));
 
+        // Unscoped callers of shared procedures (for example Summonator machinery) keep native behavior.
+        check(WariumWorldMutationProtection.allowsEntityEffect(false, false, false, true, false, false, true));
+        check(WariumWorldMutationProtection.allowsEntityEffect(true, true, false, true, true, true, true));
+        check(!WariumWorldMutationProtection.allowsEntityEffect(true, true, false, true, true, false, false));
+        check(!WariumWorldMutationProtection.allowsEntityEffect(true, true, false, false, false, false, false));
+        check(!WariumWorldMutationProtection.allowsEntityEffect(true, false, false, true, false, false, false));
+        check(!WariumWorldMutationProtection.allowsEntityEffect(true, false, false, false, false, false, true));
+        check(WariumWorldMutationProtection.allowsEntityEffect(true, false, false, false, false, false, false));
+        check(WariumWorldMutationProtection.isMilitaryEmberSource("wariumce:ember_particle_projectile"));
+        check(WariumWorldMutationProtection.isMilitaryEmberSource("wariumce:flame_thrower_ember"));
+        check(!WariumWorldMutationProtection.isMilitaryEmberSource("wariumce:flare_projectile"));
+        check(!WariumWorldMutationProtection.isMilitaryEmberSource("wariumce:jet_exhaust_projectile"));
+
+        var parentScope = new WariumWorldMutationProtection.Scope(null);
+        parentScope.author = nativeActor;
+        var nestedScope = WariumWorldMutationProtection.operationScope(null, parentScope);
+        check(nestedScope.scopedAuthor() == null);
+        check(nestedScope.sharesBudgetWith(parentScope));
+        check(!nestedScope.sharesBudgetWith(WariumWorldMutationProtection.operationScope(null, null)));
+
+        check(CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(false, true, true, true, true, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, false, true, true, true, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, false, true, true, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, false, true, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, false, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, false, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, true, true, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, true, false, true));
+
         WariumWorldMutationProtection.runOperation(null, () -> check(
                 WariumWorldMutationProtection.activeScopeDepth() == 1));
         check(WariumWorldMutationProtection.activeScopeDepth() == 0);
+        WariumWorldMutationProtection.runUnattributedEntityEffectOperation(null, () -> {
+            check(WariumWorldMutationProtection.activeEffectContextDepth() == 1);
+            check(WariumWorldMutationProtection.activeScopeDepth() == 1);
+        });
+        check(WariumWorldMutationProtection.activeEffectContextDepth() == 0);
         try {
-            WariumWorldMutationProtection.runOperation(null, () -> {
-                throw new IllegalStateException("deterministic scope cleanup");
+            WariumWorldMutationProtection.runUnattributedEntityEffectOperation(null, () -> {
+                throw new IllegalStateException("deterministic effect scope cleanup");
             });
         } catch (IllegalStateException expected) {
             check(WariumWorldMutationProtection.activeScopeDepth() == 0);
+            check(WariumWorldMutationProtection.activeEffectContextDepth() == 0);
         }
 
         System.out.println("Warium structural protection regression passed: " + assertions + " deterministic assertions");

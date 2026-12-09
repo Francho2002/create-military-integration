@@ -7,9 +7,12 @@ import java.util.Map;
 import java.util.function.Supplier;
 import local.cmi.core.Actor;
 import local.cmi.core.CombatServices;
+import local.cmi.core.TargetId;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
@@ -20,6 +23,8 @@ public final class WariumWorldMutationProtection {
     static final int MAX_MUTATIONS = 12_000;
     static final int MAX_TERRITORY_CHUNKS = 256;
     private static final ThreadLocal<Deque<Scope>> SCOPES = ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<Deque<EffectContext>> EFFECT_CONTEXTS =
+            ThreadLocal.withInitial(ArrayDeque::new);
 
     private WariumWorldMutationProtection() {}
 
@@ -33,15 +38,126 @@ public final class WariumWorldMutationProtection {
         runOperation(world, source, true, action);
     }
 
+    /**
+     * Scopes one audited weapon-effect route. Only explicit source entities are considered for
+     * authorship; absence or contradiction leaves the effect subject to the unknown-source policy.
+     */
+    public static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates, Runnable action) {
+        if (action == null) return;
+        Deque<Scope> stack = SCOPES.get();
+        ServerLevel level = world instanceof ServerLevel server ? server : null;
+        Scope scope = operationScope(level, stack.peek());
+        Actor author = confirmedEffectAuthor(level, sourceCandidates);
+        Deque<EffectContext> effectContexts = EFFECT_CONTEXTS.get();
+        EffectContext effectContext = new EffectContext(level, author);
+        stack.push(scope);
+        effectContexts.push(effectContext);
+        try {
+            action.run();
+        } finally {
+            popEffectContext(effectContexts, effectContext);
+            popScope(stack, scope);
+        }
+    }
+
+    /** Scope a verified coordinate-only secondary effect; it carries no inferred author. */
+    public static void runUnattributedEntityEffectOperation(LevelAccessor world, Runnable action) {
+        runEntityEffectOperation(world, null, action);
+    }
+
+    /** The shared Ember procedure is also used by flares and jet exhaust, which stay native. */
+    public static boolean isMilitaryEmberSource(String registryId) {
+        return "wariumce:ember_particle_projectile".equals(registryId) ||
+                "wariumce:flame_thrower_ember".equals(registryId);
+    }
+
+    /** Revalidates a single target immediately before its direct effect is applied. */
+    public static boolean allowEntityEffect(Entity target) {
+        if (target == null) return false;
+        if (target.level().isClientSide()) return true;
+
+        Deque<EffectContext> effectContexts = EFFECT_CONTEXTS.get();
+        EffectContext effectContext = effectContexts.peek();
+        if (effectContext == null) {
+            if (effectContexts.isEmpty()) EFFECT_CONTEXTS.remove();
+            return true; // Unscoped callers of shared procedures retain their native behavior.
+        }
+        if (!(target.level() instanceof ServerLevel level) || effectContext.level != level ||
+                level.getServer() == null || !level.getServer().isSameThread() || target.isRemoved() ||
+                !target.isAlive() || target.level() != level || level.getEntity(target.getUUID()) != target) return false;
+
+        BlockPos position = FtbTerritoryAdapter.validatedBlockPos(target.position(),
+                level.getMinBuildHeight(), level.getMaxBuildHeight());
+        if (position == null || !level.getWorldBorder().isWithinBounds(position) || !level.hasChunkAt(position))
+            return false;
+
+        try {
+            // Sable sublevel coordinates are not physical FTB territory coordinates; Cycle 09 owns them.
+            if (CombatServices.sableSubLevelAt(level, position) != null) return false;
+
+            Actor author = effectContext.author;
+            boolean sourceConfirmed = author != null && CombatServices.identityConfirmed(level, author);
+            boolean targetResolvable = false;
+            boolean combatAuthorized = false;
+            boolean protectedForUnknownSource = true;
+            if (sourceConfirmed) {
+                var contact = CombatServices.resolve(level, new TargetId(TargetId.Kind.ENTITY, target.getUUID()));
+                targetResolvable = contact.isPresent();
+                combatAuthorized = targetResolvable && CombatServices.canEngage(level, author, contact.get());
+            } else {
+                protectedForUnknownSource = CombatServices.isProtectedForEntityDamage(
+                        level, new Actor(null, "", null), target);
+            }
+            return allowsEntityEffect(true, sourceConfirmed, false,
+                    target instanceof net.minecraft.world.entity.player.Player, targetResolvable,
+                    combatAuthorized, protectedForUnknownSource);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    static boolean allowsEntityEffect(boolean guardedMilitaryPath, boolean sourceIdentityConfirmed, boolean self,
+            boolean playerTarget, boolean targetResolvable, boolean combatAuthorized,
+            boolean protectedForUnknownSource) {
+        return !guardedMilitaryPath || !NativeExplosionProtection.shouldRestrictEntity(
+                sourceIdentityConfirmed, self, playerTarget, targetResolvable, combatAuthorized,
+                protectedForUnknownSource);
+    }
+
+    static Scope operationScope(ServerLevel level, Scope parent) {
+        Budget budget = parent != null && parent.level == level ? parent.budget : new Budget();
+        return new Scope(level, budget);
+    }
+
+    private static Actor confirmedEffectAuthor(ServerLevel level, Entity[] sourceCandidates) {
+        if (level == null || sourceCandidates == null || level.getServer() == null ||
+                !level.getServer().isSameThread()) return null;
+        Actor selected = null;
+        for (Entity candidate : sourceCandidates) {
+            if (candidate == null) continue;
+            if (candidate.level() != level) return null;
+            Actor evidence;
+            if (candidate instanceof ServerPlayer) {
+                evidence = CombatServices.actor(level, candidate);
+            } else if (candidate instanceof Projectile || CombatServices.projectile(candidate)) {
+                evidence = NativeExplosionProtection.confirmedAuthor(level, candidate);
+            } else {
+                continue;
+            }
+            if (!CombatServices.identityConfirmed(level, evidence)) return null;
+            if (selected != null && !selected.owner().equals(evidence.owner())) return null;
+            selected = evidence;
+        }
+        return selected;
+    }
+
     private static void runOperation(LevelAccessor world, Entity source, boolean sourceIsAuthor,
                                      Runnable action) {
         if (action == null) return;
         Deque<Scope> stack = SCOPES.get();
         Scope parent = stack.peek();
         ServerLevel level = world instanceof ServerLevel server ? server : null;
-        Scope scope = parent != null && parent.level == level ? parent : new Scope(level);
-        Actor previousAuthor = scope.author;
-        Entity previousSource = scope.source;
+        Scope scope = operationScope(level, parent);
         if (sourceIsAuthor) {
             scope.source = source;
             scope.author = confirmedAuthor(level, source);
@@ -50,13 +166,7 @@ public final class WariumWorldMutationProtection {
         try {
             action.run();
         } finally {
-            if (!stack.isEmpty() && stack.peek() == scope) stack.pop();
-            else stack.remove(scope);
-            if (sourceIsAuthor) {
-                scope.author = previousAuthor;
-                scope.source = previousSource;
-            }
-            if (stack.isEmpty()) SCOPES.remove();
+            popScope(stack, scope);
         }
     }
 
@@ -67,32 +177,16 @@ public final class WariumWorldMutationProtection {
         Deque<Scope> stack = SCOPES.get();
         Scope parent = stack.peek();
         ServerLevel server = level instanceof ServerLevel value ? value : null;
-        Scope scope = parent != null && parent.level == server ? parent : new Scope(server);
-        Actor previousAuthor = scope.author;
-        Entity previousSource = scope.source;
-        ExplosionCall previousExplosionCall = scope.explosionCall;
-        if (source != null) {
-            Actor directAuthor = confirmedAuthor(server, source);
-            if (directAuthor == null || scope.author != null &&
-                    !scope.author.owner().equals(directAuthor.owner())) scope.author = null;
-            else scope.author = directAuthor;
-            scope.source = source;
-        }
+        Scope scope = operationScope(server, parent);
+        scope.author = source == null ? null : confirmedAuthor(server, source);
+        scope.source = source;
         scope.explosionCall = new ExplosionCall(source, x, y, z, radius);
-        scope.explosionDepth++;
+        scope.explosionDepth = 1;
         stack.push(scope);
         try {
             return action.get();
         } finally {
-            scope.explosionDepth--;
-            scope.explosionCall = previousExplosionCall;
-            if (!stack.isEmpty() && stack.peek() == scope) stack.pop();
-            else stack.remove(scope);
-            if (source != null) {
-                scope.author = previousAuthor;
-                scope.source = previousSource;
-            }
-            if (stack.isEmpty()) SCOPES.remove();
+            popScope(stack, scope);
         }
     }
 
@@ -123,7 +217,7 @@ public final class WariumWorldMutationProtection {
         boolean temporary = scope == null || !(world instanceof ServerLevel level) || scope.level != level;
         if (temporary) {
             if (scope == null || scope.level != (world instanceof ServerLevel server ? server : null)) {
-                scope = new Scope(world instanceof ServerLevel server ? server : null);
+                scope = operationScope(world instanceof ServerLevel server ? server : null, null);
                 stack.push(scope);
             } else scope = null;
         }
@@ -132,10 +226,7 @@ public final class WariumWorldMutationProtection {
             if (effective == null) return false;
             return effective.allow(world, position);
         } finally {
-            if (temporary && scope != null && !stack.isEmpty() && stack.peek() == scope) {
-                stack.pop();
-                if (stack.isEmpty()) SCOPES.remove();
-            }
+            if (temporary && scope != null) popScope(stack, scope);
         }
     }
 
@@ -159,6 +250,13 @@ public final class WariumWorldMutationProtection {
         return depth;
     }
 
+    static int activeEffectContextDepth() {
+        Deque<EffectContext> stack = EFFECT_CONTEXTS.get();
+        int depth = stack.size();
+        if (depth == 0) EFFECT_CONTEXTS.remove();
+        return depth;
+    }
+
     private static Scope current(ServerLevel level) {
         Deque<Scope> stack = SCOPES.get();
         Scope scope = stack.peek();
@@ -169,55 +267,86 @@ public final class WariumWorldMutationProtection {
         return scope;
     }
 
+    private static void popScope(Deque<Scope> stack, Scope scope) {
+        if (!stack.isEmpty() && stack.peek() == scope) stack.pop();
+        else stack.remove(scope);
+        if (stack.isEmpty()) SCOPES.remove();
+    }
+
+    private static void popEffectContext(Deque<EffectContext> stack, EffectContext context) {
+        if (!stack.isEmpty() && stack.peek() == context) stack.pop();
+        else stack.remove(context);
+        if (stack.isEmpty()) EFFECT_CONTEXTS.remove();
+    }
+
     private static Actor confirmedAuthor(ServerLevel level, Entity source) {
         if (level == null || source == null || source.level() != level || level.getServer() == null ||
                 !level.getServer().isSameThread()) return null;
         return NativeExplosionProtection.confirmedAuthor(level, source);
     }
 
-    private static final class Scope {
-        private final ServerLevel level;
-        private final Map<Long, FtbTerritoryAdapter.Territory> territories = new HashMap<>();
-        private Actor author;
+    static final class Scope {
+        final ServerLevel level;
+        final Budget budget;
+        Actor author;
         private Entity source;
         private ExplosionCall explosionCall;
-        private int mutationCount;
         private int explosionDepth;
 
-        private Scope(ServerLevel level) {
+        Scope(ServerLevel level) {
+            this(level, new Budget());
+        }
+
+        Scope(ServerLevel level, Budget budget) {
             this.level = level;
+            this.budget = budget;
+        }
+
+        Actor scopedAuthor() {
+            return author;
+        }
+
+        boolean sharesBudgetWith(Scope other) {
+            return other != null && budget == other.budget;
         }
 
         private boolean allow(LevelAccessor world, BlockPos position) {
-            mutationCount++;
+            budget.mutationCount++;
             boolean thread = level != null && level.getServer() != null && level.getServer().isSameThread();
             boolean physical = thread && world == level && position != null &&
                     FtbTerritoryAdapter.validatedBlockPos(net.minecraft.world.phys.Vec3.atCenterOf(position),
                             level.getMinBuildHeight(), level.getMaxBuildHeight()) != null &&
                     level.getWorldBorder().isWithinBounds(position);
             boolean loaded = physical && level.hasChunkAt(position);
-            if (!budgetAvailable(mutationCount - 1, territories.size(),
-                    position != null && territories.containsKey(new ChunkPos(position).toLong()))) return false;
+            if (!budgetAvailable(budget.mutationCount - 1, budget.territories.size(),
+                    position != null && budget.territories.containsKey(new ChunkPos(position).toLong()))) return false;
             if (!physical || !loaded) return false;
             try {
                 if (CombatServices.sableSubLevelAt(level, position) != null) return false;
                 long key = new ChunkPos(position).toLong();
-                FtbTerritoryAdapter.Territory territory = territories.get(key);
+                FtbTerritoryAdapter.Territory territory = budget.territories.get(key);
                 if (territory == null) {
-                    if (territories.size() >= MAX_TERRITORY_CHUNKS) return false;
+                    if (budget.territories.size() >= MAX_TERRITORY_CHUNKS) return false;
                     territory = FtbTerritoryAdapter.resolve(level, position, null);
-                    territories.put(key, territory);
+                    budget.territories.put(key, territory);
                 }
                 boolean colony = net.neoforged.fml.ModList.get().isLoaded("minecolonies") &&
                         com.minecolonies.api.colony.IColonyManager.getInstance()
                                 .isCoordinateInAnyColony(level, position);
                 return allowsMutation(territory, thread, physical, loaded, false, colony,
-                        budgetAvailable(mutationCount - 1, territories.size(), true));
+                        budgetAvailable(budget.mutationCount - 1, budget.territories.size(), true));
             } catch (RuntimeException unavailable) {
                 return false;
             }
         }
     }
+
+    static final class Budget {
+        final Map<Long, FtbTerritoryAdapter.Territory> territories = new HashMap<>();
+        int mutationCount;
+    }
+
+    private record EffectContext(ServerLevel level, Actor author) {}
 
     private record ExplosionCall(Entity source, double x, double y, double z, float radius) {
         private boolean matches(Explosion explosion) {

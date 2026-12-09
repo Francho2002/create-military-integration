@@ -36,18 +36,15 @@ public final class NativeExplosionProtection {
                                     boolean nativeOwnerConfirmed) {
         boolean hasCmiAttribution = tag != null && (tag.contains("cmiOwner") || tag.contains("cmiIff") ||
                 tag.contains("cmiPlatform") || tag.contains("cmiLaunchAttributionVersion"));
-        if (hasCmiAttribution) {
-            Actor historical = CombatServices.projectileAuthor(tag);
-            if (historical != null) {
-                if (nativeOwnerConfirmed && nativeOwner != null && (nativeOwner.owner() == null ||
-                        !historical.owner().equals(nativeOwner.owner()))) return null;
-                return historical;
-            }
-            if (tag.hasUUID("cmiOwner") && nativeOwnerConfirmed && nativeOwner != null &&
-                    tag.getUUID("cmiOwner").equals(nativeOwner.owner())) return nativeOwner;
-            return null;
-        }
-        return nativeOwnerConfirmed ? nativeOwner : null;
+        if (!hasCmiAttribution) return nativeOwnerConfirmed ? nativeOwner : null;
+
+        // Once any CMI provenance field is present, a partial or unknown tuple is contradictory
+        // evidence. Never reconstruct launch identity from the platform's current owner.
+        Actor historical = CombatServices.projectileAuthor(tag);
+        if (historical == null) return null;
+        if (nativeOwnerConfirmed && (nativeOwner == null || nativeOwner.owner() == null ||
+                !historical.owner().equals(nativeOwner.owner()))) return null;
+        return historical;
     }
 
     static boolean shouldRestrictEntity(boolean sourceIdentityConfirmed, boolean self, boolean playerTarget,
