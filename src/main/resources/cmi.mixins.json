@@ -40,7 +40,24 @@
     "warium.RadarToolkitAuthorizationMixin",
     "warium.RadarControlNodeBlockAuthorizationMixin",
     "warium.RadarControlNodeEntityAuthorizationMixin",
-    "warium.RadarControlNodeMenuAuthorizationMixin"
+    "warium.RadarControlNodeMenuAuthorizationMixin",
+    "warium.WariumProcedureScopeMixin",
+    "warium.TankFireMutationSourceMixin",
+    "warium.WariumEntityProcedureScopeMixin",
+    "warium.WariumSetBlockProtectionMixin",
+    "warium.WariumDestroyBlockProtectionMixin",
+    "warium.WariumDeferredDestroyBlockProtectionMixin",
+    "warium.LargeAPDeferredDestroyProtectionMixin",
+    "warium.LargeSolidDeferredDestroyProtectionMixin",
+    "warium.SmallAPDeferredDestroyProtectionMixin",
+    "warium.AmmorackDeferredDestroyProtectionMixin",
+    "warium.WariumDeferredSetBlockProtectionMixin",
+    "warium.WariumDeferredSetBlockSecondaryProtectionMixin",
+    "warium.WariumDeferredProcedureScopeMixin",
+    "warium.AmmorackDeferredScopeMixin",
+    "warium.WariumDeferredFireScopeMixin",
+    "warium.WariumNativeExplosionCallMixin",
+    "warium.WariumDeferredNativeExplosionCallMixin"
   ],
   "client": [
     "client.diplomacy.MyTeamScreenMixin"

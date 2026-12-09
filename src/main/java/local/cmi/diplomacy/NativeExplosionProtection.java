@@ -27,26 +27,40 @@ public final class NativeExplosionProtection {
         return registryId != null && SOURCE_IDS.contains(registryId);
     }
 
+    static boolean shouldProcessExplosion(boolean serverThread, boolean sourceInLevel,
+            boolean exactWariumCall, String sourceRegistryId) {
+        return serverThread && sourceInLevel && (exactWariumCall || recognizesSourceId(sourceRegistryId));
+    }
+
     static Actor selectSourceAuthor(net.minecraft.nbt.CompoundTag tag, Actor nativeOwner,
                                     boolean nativeOwnerConfirmed) {
         boolean hasCmiAttribution = tag != null && (tag.contains("cmiOwner") || tag.contains("cmiIff") ||
                 tag.contains("cmiPlatform") || tag.contains("cmiLaunchAttributionVersion"));
-        if (hasCmiAttribution) return CombatServices.projectileAuthor(tag);
+        if (hasCmiAttribution) {
+            Actor historical = CombatServices.projectileAuthor(tag);
+            if (historical != null) {
+                if (nativeOwnerConfirmed && nativeOwner != null && (nativeOwner.owner() == null ||
+                        !historical.owner().equals(nativeOwner.owner()))) return null;
+                return historical;
+            }
+            if (tag.hasUUID("cmiOwner") && nativeOwnerConfirmed && nativeOwner != null &&
+                    tag.getUUID("cmiOwner").equals(nativeOwner.owner())) return nativeOwner;
+            return null;
+        }
         return nativeOwnerConfirmed ? nativeOwner : null;
     }
 
-    static boolean shouldRestrictEntity(boolean sourceIdentityConfirmed, boolean self,
-                                        boolean projectileTarget, boolean playerTarget,
+    static boolean shouldRestrictEntity(boolean sourceIdentityConfirmed, boolean self, boolean playerTarget,
                                         boolean targetResolvable, boolean combatAuthorized,
                                         boolean protectedForUnknownSource) {
-        if (self || projectileTarget) return false;
+        if (self) return false;
         return sourceIdentityConfirmed
                 ? !targetResolvable || !combatAuthorized
                 : playerTarget || protectedForUnknownSource;
     }
 
-    static boolean preserveOnEntityBudgetOverflow(boolean self, boolean projectileTarget) {
-        return self || projectileTarget;
+    static boolean preserveOnEntityBudgetOverflow(boolean self) {
+        return self;
     }
 
     /** Later than Architectury's HIGH-priority bridge, which dispatches FTB Chunks' explosion filter. */
@@ -55,9 +69,14 @@ public final class NativeExplosionProtection {
                 level.getServer() == null || !level.getServer().isSameThread()) return;
 
         Entity source = event.getExplosion().getDirectSourceEntity();
-        if (source == null || source.level() != level || !recognizesSourceId(registryId(source))) return;
+        var explosion = event.getExplosion();
+        boolean scopedWarium = WariumWorldMutationProtection.isCurrentWariumExplosion(level, explosion);
+        if (!shouldProcessExplosion(true, source == null || source.level() == level,
+                scopedWarium, source == null ? null : registryId(source))) return;
 
-        Actor author = confirmedAuthor(level, source);
+        Actor author = scopedWarium
+                ? WariumWorldMutationProtection.currentExplosionAuthor(level, explosion)
+                : confirmedAuthor(level, source);
         Map<Long, FtbTerritoryAdapter.Territory> territoryByChunk = new HashMap<>();
         restrictBlocks(level, event, territoryByChunk);
         restrictEntities(level, event, source, author, territoryByChunk);
@@ -69,14 +88,12 @@ public final class NativeExplosionProtection {
     }
 
     /** Accept only complete CMI launch attribution or the native owner of a Projectile. */
-    private static Actor confirmedAuthor(ServerLevel level, Entity source) {
+    static Actor confirmedAuthor(ServerLevel level, Entity source) {
         try {
             var tag = source.getPersistentData();
             Actor nativeOwner = null;
             boolean nativeOwnerConfirmed = false;
-            if (!tag.contains("cmiOwner") && !tag.contains("cmiIff") && !tag.contains("cmiPlatform") &&
-                    !tag.contains("cmiLaunchAttributionVersion") && source instanceof Projectile projectile &&
-                    projectile.getOwner() != null) {
+            if (source instanceof Projectile projectile && projectile.getOwner() != null) {
                 nativeOwner = CombatServices.actor(level, projectile.getOwner());
                 nativeOwnerConfirmed = CombatServices.identityConfirmed(level, nativeOwner);
             }
@@ -109,9 +126,8 @@ public final class NativeExplosionProtection {
             Map<Long, FtbTerritoryAdapter.Territory> territoryByChunk) {
         var affected = event.getAffectedEntities();
         if (affected.size() > MAX_ENTITIES) {
-            // Never discard entities: remove only their participation in this explosion's effect list.
-            affected.removeIf(target -> target == null || !preserveOnEntityBudgetOverflow(target == source,
-                    projectileTarget(target)));
+            // Fail closed for this source-scoped effect list, without discarding entities from the world.
+            affected.removeIf(target -> target == null || !preserveOnEntityBudgetOverflow(target == source));
             return;
         }
         var iterator = affected.iterator();
@@ -121,7 +137,7 @@ public final class NativeExplosionProtection {
                 iterator.remove();
                 continue;
             }
-            if (target == source || projectileTarget(target)) continue;
+            if (target == source) continue;
             boolean resolvable = false;
             boolean combatAuthorized = false;
             boolean protectedForUnknownSource = true;
@@ -143,14 +159,10 @@ public final class NativeExplosionProtection {
                         protectedPosition(level, FtbTerritoryAdapter.validatedBlockPos(target.position(),
                                 level.getMinBuildHeight(), level.getMaxBuildHeight()), territoryByChunk);
             }
-            if (shouldRestrictEntity(author != null, false, false,
+            if (shouldRestrictEntity(author != null, false,
                     target instanceof net.minecraft.world.entity.player.Player, resolvable,
                     combatAuthorized, protectedForUnknownSource)) iterator.remove();
         }
-    }
-
-    private static boolean projectileTarget(Entity entity) {
-        return entity instanceof Projectile || CombatServices.projectile(entity);
     }
 
     private static boolean protectedPosition(ServerLevel level, BlockPos block,
@@ -159,6 +171,8 @@ public final class NativeExplosionProtection {
                 block.getY() >= level.getMaxBuildHeight() || !level.getWorldBorder().isWithinBounds(block) ||
                 !level.hasChunkAt(block)) return true;
         try {
+            // Cycle 09 owns Sable execution. Never treat PlotGrid coordinates as free land.
+            if (CombatServices.sableSubLevelAt(level, block) != null) return true;
             long key = new ChunkPos(block).toLong();
             FtbTerritoryAdapter.Territory territory = territoryByChunk.get(key);
             if (territory == null) {

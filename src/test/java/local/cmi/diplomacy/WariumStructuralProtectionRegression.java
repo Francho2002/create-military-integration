@@ -75,6 +75,13 @@ public final class WariumStructuralProtectionRegression {
         check(!NativeExplosionProtection.recognizesSourceId("minecraft:tnt"));
         check(!NativeExplosionProtection.recognizesSourceId("wariumce:ir_missile"));
         check(!NativeExplosionProtection.recognizesSourceId(null));
+        check(!NativeExplosionProtection.shouldProcessExplosion(true, true, false, null));
+        check(NativeExplosionProtection.shouldProcessExplosion(true, true, true, null));
+        check(!NativeExplosionProtection.shouldProcessExplosion(true, true, false, "minecraft:creeper"));
+        check(NativeExplosionProtection.shouldProcessExplosion(true, true, false,
+                "more_missiles:hunter_spear_missile"));
+        check(!NativeExplosionProtection.shouldProcessExplosion(true, false, true, null));
+        check(!NativeExplosionProtection.shouldProcessExplosion(false, true, true, null));
         var historicalAuthor = UUID.fromString("20000000-0000-4000-8000-000000000002");
         var historicalTag = new net.minecraft.nbt.CompoundTag();
         historicalTag.putUUID("cmiOwner", historicalAuthor);
@@ -82,11 +89,18 @@ public final class WariumStructuralProtectionRegression {
         historicalTag.putInt("cmiLaunchAttributionVersion", 1);
         var historicalActor = CombatServices.projectileAuthor(historicalTag);
         var nativeActor = new local.cmi.core.Actor(ATTACKER, "", null);
-        check(NativeExplosionProtection.selectSourceAuthor(historicalTag, nativeActor, true)
+        var matchingNativeActor = new local.cmi.core.Actor(historicalAuthor, "", null);
+        check(NativeExplosionProtection.selectSourceAuthor(historicalTag, matchingNativeActor, true)
                 .equals(historicalActor));
+        check(NativeExplosionProtection.selectSourceAuthor(historicalTag, null, false).equals(historicalActor));
+        check(NativeExplosionProtection.selectSourceAuthor(historicalTag, nativeActor, false)
+                .equals(historicalActor));
+        check(NativeExplosionProtection.selectSourceAuthor(historicalTag, nativeActor, true) == null);
         var malformedTag = new net.minecraft.nbt.CompoundTag();
         malformedTag.putUUID("cmiOwner", historicalAuthor);
         check(NativeExplosionProtection.selectSourceAuthor(malformedTag, nativeActor, true) == null);
+        check(NativeExplosionProtection.selectSourceAuthor(malformedTag, matchingNativeActor, true)
+                .equals(matchingNativeActor));
         check(NativeExplosionProtection.selectSourceAuthor(new net.minecraft.nbt.CompoundTag(),
                 nativeActor, true).equals(nativeActor));
         check(NativeExplosionProtection.selectSourceAuthor(new net.minecraft.nbt.CompoundTag(),
@@ -106,17 +120,50 @@ public final class WariumStructuralProtectionRegression {
         check(FtbTerritoryAdapter.protectsNativeExplosion(
                 FtbTerritoryAdapter.Territory.state(FtbTerritoryAdapter.Status.INVALID_POSITION), false));
         check(FtbTerritoryAdapter.protectsNativeExplosion(unclaimed, true));
-        check(NativeExplosionProtection.shouldRestrictEntity(true, false, false, true, true, false, false));
-        check(!NativeExplosionProtection.shouldRestrictEntity(true, false, false, true, true, true, true));
-        check(NativeExplosionProtection.shouldRestrictEntity(true, false, false, false, false, false, false));
-        check(NativeExplosionProtection.shouldRestrictEntity(false, false, false, true, false, false, false));
-        check(NativeExplosionProtection.shouldRestrictEntity(false, false, false, false, false, false, true));
-        check(!NativeExplosionProtection.shouldRestrictEntity(false, false, false, false, false, false, false));
-        check(!NativeExplosionProtection.shouldRestrictEntity(false, true, false, true, false, false, true));
-        check(!NativeExplosionProtection.shouldRestrictEntity(false, false, true, true, false, false, true));
-        check(NativeExplosionProtection.preserveOnEntityBudgetOverflow(true, false));
-        check(NativeExplosionProtection.preserveOnEntityBudgetOverflow(false, true));
-        check(!NativeExplosionProtection.preserveOnEntityBudgetOverflow(false, false));
+        check(NativeExplosionProtection.shouldRestrictEntity(true, false, true, true, false, false));
+        check(!NativeExplosionProtection.shouldRestrictEntity(true, false, true, true, true, true));
+        check(NativeExplosionProtection.shouldRestrictEntity(true, false, false, false, false, false));
+        check(NativeExplosionProtection.shouldRestrictEntity(false, false, true, false, false, false));
+        check(NativeExplosionProtection.shouldRestrictEntity(false, false, false, false, false, true));
+        check(!NativeExplosionProtection.shouldRestrictEntity(false, false, false, false, false, false));
+        check(!NativeExplosionProtection.shouldRestrictEntity(false, true, true, false, false, true));
+        check(NativeExplosionProtection.preserveOnEntityBudgetOverflow(true));
+        check(!NativeExplosionProtection.preserveOnEntityBudgetOverflow(false));
+
+        check(WariumWorldMutationProtection.matchesExplosionCall(null, 4.0, 5.0, 6.0, 3.0f,
+                null, new net.minecraft.world.phys.Vec3(4.0, 5.0, 6.0), 3.0f));
+        check(!WariumWorldMutationProtection.matchesExplosionCall(null, 4.0, 5.0, 6.0, 3.0f,
+                null, new net.minecraft.world.phys.Vec3(4.0, 5.0, 6.5), 3.0f));
+        check(!WariumWorldMutationProtection.matchesExplosionCall(null, 4.0, 5.0, 6.0, 3.0f,
+                null, new net.minecraft.world.phys.Vec3(4.0, 5.0, 6.0), 3.5f));
+        check(WariumWorldMutationProtection.allowsMutation(unclaimed, true, true, true, false, false, true));
+        check(!WariumWorldMutationProtection.allowsMutation(own, true, true, true, false, false, true));
+        check(!WariumWorldMutationProtection.allowsMutation(ally, true, true, true, false, false, true));
+        check(!WariumWorldMutationProtection.allowsMutation(enemy, true, true, true, false, false, true));
+        check(!WariumWorldMutationProtection.allowsMutation(unclaimed, false, true, true, false, false, true));
+        check(!WariumWorldMutationProtection.allowsMutation(unclaimed, true, false, true, false, false, true));
+        check(!WariumWorldMutationProtection.allowsMutation(unclaimed, true, true, false, false, false, true));
+        check(!WariumWorldMutationProtection.allowsMutation(unclaimed, true, true, true, true, false, true));
+        check(!WariumWorldMutationProtection.allowsMutation(unclaimed, true, true, true, false, true, true));
+        check(!WariumWorldMutationProtection.allowsMutation(unclaimed, true, true, true, false, false, false));
+        check(!WariumWorldMutationProtection.allowsMutation(null, true, true, true, false, false, true));
+        check(WariumWorldMutationProtection.budgetAvailable(0, 0, false));
+        check(!WariumWorldMutationProtection.budgetAvailable(WariumWorldMutationProtection.MAX_MUTATIONS, 0, true));
+        check(!WariumWorldMutationProtection.budgetAvailable(0,
+                WariumWorldMutationProtection.MAX_TERRITORY_CHUNKS, false));
+        check(WariumWorldMutationProtection.budgetAvailable(0,
+                WariumWorldMutationProtection.MAX_TERRITORY_CHUNKS, true));
+
+        WariumWorldMutationProtection.runOperation(null, () -> check(
+                WariumWorldMutationProtection.activeScopeDepth() == 1));
+        check(WariumWorldMutationProtection.activeScopeDepth() == 0);
+        try {
+            WariumWorldMutationProtection.runOperation(null, () -> {
+                throw new IllegalStateException("deterministic scope cleanup");
+            });
+        } catch (IllegalStateException expected) {
+            check(WariumWorldMutationProtection.activeScopeDepth() == 0);
+        }
 
         System.out.println("Warium structural protection regression passed: " + assertions + " deterministic assertions");
     }
