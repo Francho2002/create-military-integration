@@ -21,6 +21,7 @@ public final class AutomaticWeaponIntegrationRegression {
 
     public static void main(String[] args) throws Exception {
         controllerExclusivity();
+        betterTargetingTickArbitration();
         ciwsFirePermit();
         supportedFamiliesAndLifetime();
         radarBindingAndCleanup();
@@ -43,6 +44,32 @@ public final class AutomaticWeaponIntegrationRegression {
                 "explicit CIWS-off state suppresses CMI launcher automation too");
         check(CompactControlPolicy.select(true, true, true, true) == CompactControlPolicy.Mode.CIWS,
                 "CIWS state never dispatches a second launcher controller");
+        check(!CompactControlPolicy.ciwsOwnsMount(false, true, false) &&
+                        !CompactControlPolicy.ciwsOwnsMount(true, true, false) &&
+                        CompactControlPolicy.ciwsOwnsMount(true, true, true),
+                "only a present, enabled CIWS flag owns the compact controller slot");
+        check(CompactControlPolicy.ciwsOwnsMount(true, false, false),
+                "malformed explicit CIWS state retains fail-closed controller ownership");
+    }
+
+    private static void betterTargetingTickArbitration() throws Exception {
+        check(CompactControlPolicy.suppressBetterTargetingTick(true, true),
+                "Better Targeting yields for the exact live compact mount owned by CIWS");
+        check(!CompactControlPolicy.suppressBetterTargetingTick(false, true),
+                "an unloaded, replaced, or non-current mount context cannot suppress another WFC");
+        check(!CompactControlPolicy.suppressBetterTargetingTick(true, false),
+                "Better Targeting resumes when CIWS is absent or explicitly disabled");
+        check(CompactControlPolicy.suppressBetterTargetingTick(true,
+                        CompactControlPolicy.ciwsOwnsMount(true, false, false)),
+                "a malformed explicit mode prevents competing Better Targeting actuation");
+        String mixins = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/cmi.mixins.json"));
+        String arbitration = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/local/cmi/mixin/safety/BetterTargetingControllerExclusivityMixin.java"));
+        check(mixins.contains("safety.BetterTargetingControllerExclusivityMixin") &&
+                        arbitration.contains("CiwsCoordinator.controlsBetterTargetingTick(wfc)"),
+                "the common server-safe tick gate is registered and delegates to the production live-context check");
+        check(arbitration.contains("cancellable = true") && arbitration.contains("setReturnValue(true)"),
+                "Better Targeting's handled result yields the WFC tick without changing its selector or solver");
     }
 
     private static void ciwsFirePermit() {

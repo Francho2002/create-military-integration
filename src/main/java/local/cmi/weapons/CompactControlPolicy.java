@@ -15,6 +15,16 @@ public final class CompactControlPolicy {
 
     private CompactControlPolicy() {}
 
+    /** The active or malformed explicit mode owns the controller slot; absence/false does not. */
+    public static boolean ciwsOwnsMount(boolean flagPresent, boolean flagWellTyped, boolean enabled) {
+        return flagPresent && (!flagWellTyped || enabled);
+    }
+
+    /** Better Targeting yields only for the exact live compact mount whose CIWS mode owns control. */
+    public static boolean suppressBetterTargetingTick(boolean exactLiveCompactMount, boolean ciwsOwnsMount) {
+        return exactLiveCompactMount && ciwsOwnsMount;
+    }
+
     public static Mode select(boolean ciwsFlagPresent, boolean ciwsFlagWellTyped,
                               boolean ciwsEnabled, boolean guidedLauncher) {
         if (ciwsFlagPresent) {

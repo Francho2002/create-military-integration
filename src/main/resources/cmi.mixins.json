@@ -33,6 +33,7 @@
     "safety.CiwsFireGuardMixin",
     "safety.ComputerTargetAccess",
     "safety.BetterTargetingSelectionMixin",
+    "safety.BetterTargetingControllerExclusivityMixin",
     "safety.TargetAuthorizationMixin",
     "safety.NativeFireGuardMixin",
     "safety.ShotOwnershipMixin"

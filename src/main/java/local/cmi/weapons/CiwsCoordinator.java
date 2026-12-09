@@ -6,6 +6,8 @@ import com.happysg.radar.block.radar.bearing.RadarBearingBlockEntity;
 import com.happysg.radar.block.radar.plane.StationaryRadarBlockEntity;
 import com.happysg.radar.block.radar.track.RadarTrack;
 import com.happysg.radar.block.radar.track.TrackCategory;
+import com.happysg.radar.block.behavior.networks.WeaponFiringControl;
+import com.happysg.radar.compat.cbc.CannonMountContext;
 import com.mrvew.firecontrol.ballistics.FiringSolver;
 import com.mrvew.firecontrol.ballistics.TargetMotion;
 import com.mrvew.firecontrol.ballistics.V3;
@@ -87,7 +89,23 @@ public final class CiwsCoordinator {
     public static boolean controls(BlockEntity be) {
         if (!(be instanceof CompactCannonMountBlockEntity)) return false;
         CompoundTag tag = be.getPersistentData();
-        return tag.contains(MODE) && (!tag.contains(MODE, Tag.TAG_BYTE) || tag.getBoolean(MODE));
+        boolean present = tag.contains(MODE);
+        boolean wellTyped = !present || tag.contains(MODE, Tag.TAG_BYTE);
+        boolean enabled = present && wellTyped && tag.getBoolean(MODE);
+        return CompactControlPolicy.ciwsOwnsMount(present, wellTyped, enabled);
+    }
+
+    /**
+     * Better Targeting and CMI share one compact-mount controller slot. Yield only when the
+     * WFC's exact mount context is current, in the same server level, and explicitly CIWS-owned.
+     * CannonMountContext.isCurrent() checks hasChunkAt before getBlockEntity, so this never loads a chunk.
+     */
+    public static boolean controlsBetterTargetingTick(WeaponFiringControl wfc) {
+        if (wfc == null || wfc.cannonMount == null || !(wfc.level instanceof ServerLevel level)) return false;
+        CannonMountContext context = wfc.cannonMount;
+        if (context.getLevel() != level || !context.isCompact() || !context.isCurrent()) return false;
+        if (!(context.blockEntity() instanceof CompactCannonMountBlockEntity mount)) return false;
+        return CompactControlPolicy.suppressBetterTargetingTick(true, controls(mount));
     }
 
     public static CompactControlPolicy.Mode controlMode(CompactCannonMountBlockEntity mount, boolean guidedLauncher) {
