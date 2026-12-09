@@ -90,8 +90,11 @@ public final class CiwsCoordinator {
         return tag.contains(MODE) && (!tag.contains(MODE, Tag.TAG_BYTE) || tag.getBoolean(MODE));
     }
 
-    public static boolean hasConfiguredMode(CompactCannonMountBlockEntity mount) {
-        return mount.getPersistentData().contains(MODE);
+    public static CompactControlPolicy.Mode controlMode(CompactCannonMountBlockEntity mount, boolean guidedLauncher) {
+        CompoundTag data = mount.getPersistentData();
+        boolean present = data.contains(MODE);
+        boolean wellTyped = !present || data.contains(MODE, Tag.TAG_BYTE);
+        return CompactControlPolicy.select(present, wellTyped, present && wellTyped && data.getBoolean(MODE), guidedLauncher);
     }
 
     public static String bindRadar(ServerLevel level, BlockPos mountPos, BlockPos radarPos,
@@ -159,7 +162,7 @@ public final class CiwsCoordinator {
         Actor actor = CombatServices.actor(level, pos);
         if (!ownedBy(mount, actor, player)) return "the mount needs a confirmed owner captured during placement";
         var cannon = WeaponAdapters.compactContraption(mount);
-        if (!ready(level, mount, cannon, actor)) return "assembled medium/rotary/CBC autocannon with a verified, non-incendiary, zero-spread kinetic loadout is required";
+        if (!ready(level, mount, cannon, actor)) return "assembled Neo Warfare rotary or CBC autocannon with a verified, non-incendiary, zero-spread kinetic loadout is required";
         if (ballistic(level, cannon) == null) return "finite, bounded projectile lifetime and verified ballistics are required";
         return binding(level, mount).error();
     }
@@ -169,8 +172,7 @@ public final class CiwsCoordinator {
         MOTION.clearMount(level.dimension().location().toString(), mount.getBlockPos().asLong());
         CompoundTag data = mount.getPersistentData();
         data.putBoolean(MODE, enabled);
-        data.remove(LAST_UPDATE); data.remove(LAST_FIRE); data.remove(HOLD);
-        clearDeferred(data);
+        clearTransientModeState(data);
         mount.setChanged();
     }
 
@@ -329,11 +331,12 @@ public final class CiwsCoordinator {
         mount.setChanged();
     }
 
-    /** Gate native fireShot for CIWS-controlled medium/rotary only; the permit is consumed once. */
+    /** Gate every pinned CBC/Neo Warfare fireShot path when its controller is in explicit CIWS mode. */
     public static boolean permitsNativeFire(ServerLevel level, PitchOrientedContraptionEntity cannon) {
-        if (!(cannon.getController() instanceof BlockEntity mount) || !controls(mount)) return true;
+        if (cannon == null || !(cannon.getController() instanceof BlockEntity mount) || !controls(mount)) return true;
         FirePermit permit = FIRE_PERMIT.get();
-        return permit != null && permit.level == level && permit.cannon == cannon && permit.once.consume();
+        boolean exactPermit = permit != null && permit.level == level && permit.cannon == cannon;
+        return CiwsPolicy.nativeFireAllowed(true, exactPermit, permit == null ? null : permit.once);
     }
 
     /** Revalidates the explicit WORLD CIWS/radar binding before a PE shot is scoped and again at impact. */
@@ -674,9 +677,20 @@ public final class CiwsCoordinator {
     private static void clearLock(ServerLevel level, CompactCannonMountBlockEntity mount) {
         CompoundTag data = mount.getPersistentData();
         if (data.hasUUID(RESERVED)) release(level, mount, data.getUUID(RESERVED));
+        clearLockData(data);
+        mount.setChanged();
+    }
+
+    static void clearTransientModeState(CompoundTag data) {
+        if (data == null) return;
+        clearLockData(data);
+        data.remove(LAST_UPDATE); data.remove(LAST_FIRE); data.remove(HOLD);
+        clearDeferred(data);
+    }
+
+    private static void clearLockData(CompoundTag data) {
         data.remove(RESERVED); data.remove(TARGET); data.remove(SCAN); data.remove(SAMPLES); data.remove(HOLD);
         data.remove(PREPARING_TARGET); data.remove(PREPARING_SINCE);
-        mount.setChanged();
     }
 
     public static void clearChunk(String dimension, ChunkPos chunk) { MOTION.clearChunk(dimension, chunk); }

@@ -19,6 +19,12 @@ public final class CiwsPolicy {
         public boolean consume() { if (consumed) return false; consumed = true; return true; }
     }
 
+    /** Native fire is unrestricted only outside CIWS mode; CIWS consumes one exact scoped permit. */
+    public static boolean nativeFireAllowed(boolean ciwsControlled, boolean exactPermit, Once permit) {
+        if (!ciwsControlled) return true;
+        return exactPermit && permit != null && permit.consume();
+    }
+
     public static boolean eligible(boolean alive, boolean projectile, UUID shooter, UUID owner,
                                    UUID platform, UUID targetPlatform, Relation relation, boolean canEngage) {
         return alive && projectile && shooter != null && owner != null && !shooter.equals(owner) &&

@@ -119,9 +119,9 @@ public final class WeaponAdapters {
         return inspected;
     }
 
-    /** The CIWS adapter is intentionally an exact allowlist; CBC/Warium subclasses are not implied compatible. */
+    /** The CIWS adapter is an exact allowlist; unknown lifetime and CBC/Warium subclasses fail closed. */
     public static boolean supportsCiwsContraption(Class<?> type) {
-        return type == MountedMediumcannonContraption.class || type == MountedRotarycannonContraption.class ||
+        return type == MountedRotarycannonContraption.class ||
                 type == rbasamoyai.createbigcannons.cannon_control.contraption.MountedAutocannonContraption.class;
     }
 

@@ -118,7 +118,7 @@ public final class CiwsPolicyRegression {
         String mixins=Files.readString(Path.of("src/main/resources/cmi.mixins.json"));
         check(mixins.contains("weapons.RadarScanningFilterAccess"),"read-only radar filter accessor is registered");
         String compact=Files.readString(Path.of("src/main/java/local/cmi/weapons/CompactCoordinator.java"));
-        check(compact.contains("CiwsCoordinator.hasConfiguredMode(mount)")&&compact.contains("CiwsCoordinator.controls(mount)")&&compact.contains("CombatServices.contacts(level)"),"absent flag preserves general mode; false disables CMI");
+        check(!compact.contains("CombatServices.contacts(level)"),"compact guns are not fired by a competing CMI ballistic controller");
         System.out.println("OK: CIWS track, IFF, incoming threat, deterministic lock, solver gates, reservation and one-use authorization");
     }
 }

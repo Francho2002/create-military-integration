@@ -62,9 +62,9 @@ public final class CBCCompatibilityRegression {
                         !WeaponAdapters.validLifetime(1201, 1200),
                 "a missing native Neo Warfare Medium lifetime remains fail-closed for trajectory and CIWS gates");
         check(WeaponAdapters.supportsCiwsContraption(MountedAutocannonContraption.class) &&
-                        WeaponAdapters.supportsCiwsContraption(MountedMediumcannonContraption.class) &&
+                        !WeaponAdapters.supportsCiwsContraption(MountedMediumcannonContraption.class) &&
                         WeaponAdapters.supportsCiwsContraption(MountedRotarycannonContraption.class),
-                "the existing exact CBC/NW CIWS mount allowlist remains active");
+                "CIWS accepts only exact families with verified lifetime and loadout metadata");
         check(!WeaponAdapters.supportsCiwsContraption(MountedBigCannonContraption.class) &&
                         !WeaponAdapters.supportsCiwsContraption(MountedMunitionsLauncherContraption.class) &&
                         !WeaponAdapters.supportsCiwsContraption(net.ato.shupapium.cannons.MountedShupapiumACContraption.class),
