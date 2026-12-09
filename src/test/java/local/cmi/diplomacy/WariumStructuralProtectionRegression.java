@@ -162,6 +162,15 @@ public final class WariumStructuralProtectionRegression {
                 WariumWorldMutationProtection.MAX_TERRITORY_CHUNKS, false));
         check(WariumWorldMutationProtection.budgetAvailable(0,
                 WariumWorldMutationProtection.MAX_TERRITORY_CHUNKS, true));
+        check(WariumWorldMutationProtection.entityEffectCheckAvailable(0,
+                WariumWorldMutationProtection.MAX_MILITARY_ENTITY_EFFECT_CHECKS));
+        check(!WariumWorldMutationProtection.entityEffectCheckAvailable(
+                WariumWorldMutationProtection.MAX_MILITARY_ENTITY_EFFECT_CHECKS,
+                WariumWorldMutationProtection.MAX_MILITARY_ENTITY_EFFECT_CHECKS));
+        var effectBudget = new WariumWorldMutationProtection.EntityEffectBudget(2);
+        check(effectBudget.reserve());
+        check(effectBudget.reserve());
+        check(!effectBudget.reserve());
 
         // Unscoped callers of shared procedures (for example Summonator machinery) keep native behavior.
         check(WariumWorldMutationProtection.allowsEntityEffect(false, false, false, true, false, false, true));
@@ -183,15 +192,58 @@ public final class WariumStructuralProtectionRegression {
         check(nestedScope.sharesBudgetWith(parentScope));
         check(!nestedScope.sharesBudgetWith(WariumWorldMutationProtection.operationScope(null, null)));
 
-        check(CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, true, false, false));
-        check(!CuttersBlockEditProtection.allowsByPolicy(false, true, true, true, true, true, false, false));
-        check(!CuttersBlockEditProtection.allowsByPolicy(true, false, true, true, true, true, false, false));
-        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, false, true, true, true, false, false));
-        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, false, true, true, false, false));
-        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, false, true, false, false));
-        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, false, false, false));
-        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, true, true, false));
-        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, true, false, true));
+        check(CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, false, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(false, true, true, true, true, false, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, false, true, true, true, false, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, false, true, true, false, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, false, true, false, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, false, false, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, true, true, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, false, false, false, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, false, true, true, false));
+        check(!CuttersBlockEditProtection.allowsByPolicy(true, true, true, true, true, false, true, false, true));
+
+        // A successful landmine deployment is a world mutation: rejection must skip the procedure tail too.
+        int[] placementSideEffects = {0};
+        check(!WariumWorldMutationProtection.runAuthorizedMutation(false, () -> placementSideEffects[0]++));
+        check(placementSideEffects[0] == 0);
+        check(!WariumWorldMutationProtection.runWorldMutationIfAllowed(null,
+                net.minecraft.core.BlockPos.ZERO, () -> placementSideEffects[0]++));
+        check(placementSideEffects[0] == 0);
+        check(WariumWorldMutationProtection.runAuthorizedMutation(true, () -> placementSideEffects[0]++));
+        check(placementSideEffects[0] == 1);
+
+        var toxicCloudData = new net.minecraft.nbt.CompoundTag();
+        check(WariumWorldMutationProtection.toxicCloudProvenance(toxicCloudData) ==
+                WariumWorldMutationProtection.ToxicCloudProvenance.UNMARKED);
+        check(!WariumWorldMutationProtection.shouldGuardToxicCloudEffects(
+                "com.wariumce.entity.ToxicCloudDetectorEntity", toxicCloudData));
+        toxicCloudData.putString("cmiWariumToxicCloudProvenance", "military.v1");
+        check(WariumWorldMutationProtection.toxicCloudProvenance(toxicCloudData) ==
+                WariumWorldMutationProtection.ToxicCloudProvenance.MILITARY_V1);
+        check(WariumWorldMutationProtection.shouldGuardToxicCloudEffects(
+                "com.wariumce.entity.ToxicCloudDetectorEntity", toxicCloudData));
+        check(!WariumWorldMutationProtection.shouldGuardToxicCloudEffects(
+                "com.wariumce.entity.RadioactiveCloudDetectorEntity", toxicCloudData));
+        toxicCloudData.putString("cmiWariumToxicCloudProvenance", "future.v9");
+        check(WariumWorldMutationProtection.toxicCloudProvenance(toxicCloudData) ==
+                WariumWorldMutationProtection.ToxicCloudProvenance.UNKNOWN_MARKER);
+        check(WariumWorldMutationProtection.shouldGuardToxicCloudEffects(
+                "com.wariumce.entity.ToxicCloudDetectorEntity", toxicCloudData));
+        toxicCloudData.putInt("cmiWariumToxicCloudProvenance", 42);
+        check(WariumWorldMutationProtection.toxicCloudProvenance(toxicCloudData) ==
+                WariumWorldMutationProtection.ToxicCloudProvenance.UNKNOWN_MARKER);
+        check(WariumWorldMutationProtection.shouldMarkToxicCloud(true, true, true));
+        check(!WariumWorldMutationProtection.shouldMarkToxicCloud(false, true, true));
+        check(!WariumWorldMutationProtection.shouldMarkToxicCloud(true, false, true));
+        check(!WariumWorldMutationProtection.shouldMarkToxicCloud(true, true, false));
+
+        boolean[] deniedRadiationEffect = {false};
+        check(!WariumWorldMutationProtection.allowsEntityEffect(true, false, false,
+                true, false, false, true));
+        deniedRadiationEffect[0] = !WariumWorldMutationProtection.allowsEntityEffect(
+                true, false, false, true, false, false, true);
+        check(deniedRadiationEffect[0]);
 
         WariumWorldMutationProtection.runOperation(null, () -> check(
                 WariumWorldMutationProtection.activeScopeDepth() == 1));
@@ -199,8 +251,10 @@ public final class WariumStructuralProtectionRegression {
         WariumWorldMutationProtection.runUnattributedEntityEffectOperation(null, () -> {
             check(WariumWorldMutationProtection.activeEffectContextDepth() == 1);
             check(WariumWorldMutationProtection.activeScopeDepth() == 1);
+            check(WariumWorldMutationProtection.activeEffectAuthor() == null);
         });
         check(WariumWorldMutationProtection.activeEffectContextDepth() == 0);
+        check(WariumWorldMutationProtection.activeOriginContextDepth() == 0);
         try {
             WariumWorldMutationProtection.runUnattributedEntityEffectOperation(null, () -> {
                 throw new IllegalStateException("deterministic effect scope cleanup");
@@ -208,6 +262,15 @@ public final class WariumStructuralProtectionRegression {
         } catch (IllegalStateException expected) {
             check(WariumWorldMutationProtection.activeScopeDepth() == 0);
             check(WariumWorldMutationProtection.activeEffectContextDepth() == 0);
+        }
+        try {
+            WariumWorldMutationProtection.runOriginContext(new WariumWorldMutationProtection.OriginContext(
+                    null, WariumWorldMutationProtection.Origin.MILITARY_TOXIC_CLOUD), () -> {
+                check(WariumWorldMutationProtection.activeOriginContextDepth() == 1);
+                throw new IllegalStateException("deterministic origin scope cleanup");
+            });
+        } catch (IllegalStateException expected) {
+            check(WariumWorldMutationProtection.activeOriginContextDepth() == 0);
         }
 
         System.out.println("Warium structural protection regression passed: " + assertions + " deterministic assertions");

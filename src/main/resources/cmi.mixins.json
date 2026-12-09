@@ -70,7 +70,14 @@
     "warium.AmmorackDeferredScopeMixin",
     "warium.WariumDeferredFireScopeMixin",
     "warium.WariumNativeExplosionCallMixin",
-    "warium.WariumDeferredNativeExplosionCallMixin"
+    "warium.WariumDeferredNativeExplosionCallMixin",
+    "warium.WorkerLandmineDeployProtectionMixin",
+    "warium.GasBombToxicCloudOriginMixin",
+    "warium.GasBombBlockToxicCloudOriginMixin",
+    "warium.GasExplosionToxicCloudMarkingMixin",
+    "warium.ToxicCloudEntityEffectProtectionMixin",
+    "warium.WariumRadiationEffectProtectionMixin",
+    "warium.WariumRad1TickEffectProtectionMixin"
   ],
   "client": [
     "client.diplomacy.MyTeamScreenMixin"

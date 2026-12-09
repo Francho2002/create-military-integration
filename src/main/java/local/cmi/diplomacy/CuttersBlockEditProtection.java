@@ -2,6 +2,7 @@ package local.cmi.diplomacy;
 
 import dev.ftb.mods.ftbchunks.FTBChunksExpected;
 import dev.ftb.mods.ftbchunks.api.FTBChunksAPI;
+import local.cmi.core.CombatServices;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,31 +22,34 @@ public final class CuttersBlockEditProtection {
         BlockPos position = context.getClickedPos();
         try {
             boolean serverThread = level.getServer() != null && level.getServer().isSameThread();
-            boolean authenticated = player != null && player.serverLevel() == level;
+            boolean authenticated = serverThread && player != null && !player.isRemoved() && player.isAlive() &&
+                    !player.isSpectator() && player.serverLevel() == level &&
+                    level.getServer().getPlayerList().getPlayer(player.getUUID()) == player;
             boolean exactHand = authenticated && context.getHand() != null &&
                     player.getItemInHand(context.getHand()) == context.getItemInHand();
             boolean physicalPosition = position != null &&
                     position.getY() >= level.getMinBuildHeight() && position.getY() < level.getMaxBuildHeight() &&
                     level.getWorldBorder().isWithinBounds(position);
             boolean chunkLoaded = physicalPosition && level.hasChunkAt(position);
+            boolean sableSublevel = chunkLoaded && CombatServices.sableSubLevelAt(level, position) != null;
             var api = FTBChunksAPI.api();
             boolean managerLoaded = api.isManagerLoaded();
-            boolean ftbDenied = !managerLoaded || !authenticated || !exactHand || !chunkLoaded ||
+            boolean ftbDenied = !managerLoaded || !authenticated || !exactHand || !chunkLoaded || sableSublevel ||
                     api.getManager().shouldPreventInteraction(player, context.getHand(), position,
                             FTBChunksExpected.getBlockBreakProtection(), null);
-            boolean colonyProtected = chunkLoaded && mineColoniesProtects(level, position);
+            boolean colonyProtected = chunkLoaded && !sableSublevel && mineColoniesProtects(level, position);
             return allowsByPolicy(serverThread, authenticated, exactHand, physicalPosition, chunkLoaded,
-                    managerLoaded, ftbDenied, colonyProtected);
+                    sableSublevel, managerLoaded, ftbDenied, colonyProtected);
         } catch (RuntimeException unavailable) {
             return false;
         }
     }
 
     static boolean allowsByPolicy(boolean serverThread, boolean authenticatedPlayer, boolean exactHand,
-            boolean physicalPositionValid, boolean chunkLoaded, boolean ftbManagerLoaded,
+            boolean physicalPositionValid, boolean chunkLoaded, boolean sableSublevel, boolean ftbManagerLoaded,
             boolean ftbBreakDenied, boolean mineColoniesProtected) {
         return serverThread && authenticatedPlayer && exactHand && physicalPositionValid && chunkLoaded &&
-                ftbManagerLoaded && !ftbBreakDenied && !mineColoniesProtected;
+                !sableSublevel && ftbManagerLoaded && !ftbBreakDenied && !mineColoniesProtected;
     }
 
     private static boolean mineColoniesProtects(ServerLevel level, BlockPos position) {

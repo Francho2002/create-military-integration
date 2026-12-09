@@ -5,6 +5,8 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Supplier;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import local.cmi.core.Actor;
 import local.cmi.core.CombatServices;
 import local.cmi.core.TargetId;
@@ -22,9 +24,15 @@ import net.minecraft.world.level.LevelAccessor;
 public final class WariumWorldMutationProtection {
     static final int MAX_MUTATIONS = 12_000;
     static final int MAX_TERRITORY_CHUNKS = 256;
+    static final int MAX_MILITARY_ENTITY_EFFECT_CHECKS = 256;
     private static final ThreadLocal<Deque<Scope>> SCOPES = ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<EffectContext>> EFFECT_CONTEXTS =
             ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<Deque<OriginContext>> ORIGIN_CONTEXTS =
+            ThreadLocal.withInitial(ArrayDeque::new);
+    private static final String TOXIC_CLOUD_PROVENANCE_KEY = "cmiWariumToxicCloudProvenance";
+    private static final String TOXIC_CLOUD_MILITARY_V1 = "military.v1";
+    private static final String TOXIC_CLOUD_ENTITY = "com.wariumce.entity.ToxicCloudDetectorEntity";
 
     private WariumWorldMutationProtection() {}
 
@@ -43,13 +51,23 @@ public final class WariumWorldMutationProtection {
      * authorship; absence or contradiction leaves the effect subject to the unknown-source policy.
      */
     public static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates, Runnable action) {
+        runEntityEffectOperation(world, sourceCandidates, -1, action);
+    }
+
+    /** Bounds per-target policy reads for C4's recurring toxic-cloud and bomb-radiation effects. */
+    public static void runBoundedUnattributedEntityEffectOperation(LevelAccessor world, Runnable action) {
+        runEntityEffectOperation(world, null, MAX_MILITARY_ENTITY_EFFECT_CHECKS, action);
+    }
+
+    private static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
+            int maxEffectChecks, Runnable action) {
         if (action == null) return;
         Deque<Scope> stack = SCOPES.get();
         ServerLevel level = world instanceof ServerLevel server ? server : null;
         Scope scope = operationScope(level, stack.peek());
         Actor author = confirmedEffectAuthor(level, sourceCandidates);
         Deque<EffectContext> effectContexts = EFFECT_CONTEXTS.get();
-        EffectContext effectContext = new EffectContext(level, author);
+        EffectContext effectContext = new EffectContext(level, author, new EntityEffectBudget(maxEffectChecks));
         stack.push(scope);
         effectContexts.push(effectContext);
         try {
@@ -63,6 +81,100 @@ public final class WariumWorldMutationProtection {
     /** Scope a verified coordinate-only secondary effect; it carries no inferred author. */
     public static void runUnattributedEntityEffectOperation(LevelAccessor world, Runnable action) {
         runEntityEffectOperation(world, null, action);
+    }
+
+    /** Scope only the two bytecode-verified gas-bomb callers that create military toxic clouds. */
+    public static void runMilitaryToxicCloudSpawnOperation(LevelAccessor world, Runnable action) {
+        runOriginOperation(world, Origin.MILITARY_TOXIC_CLOUD, action);
+    }
+
+    /** Scope only the fission/fusion bomb callers of the otherwise shared Rad1TickProcedure. */
+    public static void runMilitaryRadiationOperation(LevelAccessor world, Runnable action) {
+        runOriginOperation(world, Origin.MILITARY_RADIATION, action);
+    }
+
+    private static void runOriginOperation(LevelAccessor world, Origin origin, Runnable action) {
+        if (action == null) return;
+        ServerLevel level = world instanceof ServerLevel server ? server : null;
+        if (level == null || level.getServer() == null || !level.getServer().isSameThread()) {
+            action.run();
+            return;
+        }
+        OriginContext context = new OriginContext(level, origin);
+        runOriginContext(context, action);
+    }
+
+    static void runOriginContext(OriginContext context, Runnable action) {
+        if (context == null || action == null) return;
+        Deque<OriginContext> stack = ORIGIN_CONTEXTS.get();
+        stack.push(context);
+        try {
+            action.run();
+        } finally {
+            popOriginContext(stack, context);
+        }
+    }
+
+    /** Called only around GasExplosionProcedure.addFreshEntity in the exact Warium procedure. */
+    public static void markToxicCloudMilitaryOriginIfCurrent(ServerLevel level, Entity entity) {
+        if (level == null || entity == null || entity.level() != level || level.getServer() == null ||
+                !level.getServer().isSameThread()) return;
+        Deque<OriginContext> stack = ORIGIN_CONTEXTS.get();
+        OriginContext context = stack.peek();
+        boolean matchingOrigin = context != null && context.level == level &&
+                context.origin == Origin.MILITARY_TOXIC_CLOUD;
+        boolean exactCloudClass = TOXIC_CLOUD_ENTITY.equals(entity.getClass().getName());
+        if (!shouldMarkToxicCloud(level.getServer().isSameThread(), matchingOrigin, exactCloudClass)) {
+            if (stack.isEmpty()) ORIGIN_CONTEXTS.remove();
+            return;
+        }
+        entity.getPersistentData().putString(TOXIC_CLOUD_PROVENANCE_KEY, TOXIC_CLOUD_MILITARY_V1);
+    }
+
+    /** A present unknown/malformed marker is guarded conservatively, but never supplies an author. */
+    public static boolean shouldGuardToxicCloudEffects(Entity entity) {
+        return entity != null && shouldGuardToxicCloudEffects(entity.getClass().getName(), entity.getPersistentData());
+    }
+
+    static boolean shouldMarkToxicCloud(boolean serverThread, boolean matchingOrigin, boolean exactCloudClass) {
+        return serverThread && matchingOrigin && exactCloudClass;
+    }
+
+    static ToxicCloudProvenance toxicCloudProvenance(CompoundTag data) {
+        if (data == null || !data.contains(TOXIC_CLOUD_PROVENANCE_KEY)) return ToxicCloudProvenance.UNMARKED;
+        if (data.contains(TOXIC_CLOUD_PROVENANCE_KEY, Tag.TAG_STRING) &&
+                TOXIC_CLOUD_MILITARY_V1.equals(data.getString(TOXIC_CLOUD_PROVENANCE_KEY)))
+            return ToxicCloudProvenance.MILITARY_V1;
+        return ToxicCloudProvenance.UNKNOWN_MARKER;
+    }
+
+    static boolean shouldGuardToxicCloudEffects(String entityClassName, CompoundTag data) {
+        return TOXIC_CLOUD_ENTITY.equals(entityClassName) &&
+                toxicCloudProvenance(data) != ToxicCloudProvenance.UNMARKED;
+    }
+
+    /** The inner procedure guard is active only for an exact synchronous fission/fusion caller. */
+    public static boolean isCurrentMilitaryRadiationOperation(LevelAccessor world) {
+        if (!(world instanceof ServerLevel level) || level.getServer() == null || !level.getServer().isSameThread())
+            return false;
+        Deque<OriginContext> stack = ORIGIN_CONTEXTS.get();
+        OriginContext context = stack.peek();
+        if (context == null || context.level != level || context.origin != Origin.MILITARY_RADIATION) {
+            if (stack.isEmpty()) ORIGIN_CONTEXTS.remove();
+            return false;
+        }
+        return true;
+    }
+
+    /** Testable side-effect gate used by the landmine wrapper after its live territorial decision. */
+    static boolean runAuthorizedMutation(boolean allowed, Runnable action) {
+        if (!allowed || action == null) return false;
+        action.run();
+        return true;
+    }
+
+    public static boolean runWorldMutationIfAllowed(LevelAccessor world, BlockPos position, Runnable action) {
+        return runAuthorizedMutation(allowWorldMutation(world, position), action);
     }
 
     /** The shared Ember procedure is also used by flares and jet exhaust, which stay native. */
@@ -85,6 +197,7 @@ public final class WariumWorldMutationProtection {
         if (!(target.level() instanceof ServerLevel level) || effectContext.level != level ||
                 level.getServer() == null || !level.getServer().isSameThread() || target.isRemoved() ||
                 !target.isAlive() || target.level() != level || level.getEntity(target.getUUID()) != target) return false;
+        if (!effectContext.budget.reserve()) return false;
 
         BlockPos position = FtbTerritoryAdapter.validatedBlockPos(target.position(),
                 level.getMinBuildHeight(), level.getMaxBuildHeight());
@@ -243,6 +356,10 @@ public final class WariumWorldMutationProtection {
                 (chunkAlreadyCached || distinctChunks < MAX_TERRITORY_CHUNKS);
     }
 
+    static boolean entityEffectCheckAvailable(int checks, int maximum) {
+        return checks >= 0 && maximum >= 0 && checks < maximum;
+    }
+
     static int activeScopeDepth() {
         Deque<Scope> stack = SCOPES.get();
         int depth = stack.size();
@@ -254,6 +371,20 @@ public final class WariumWorldMutationProtection {
         Deque<EffectContext> stack = EFFECT_CONTEXTS.get();
         int depth = stack.size();
         if (depth == 0) EFFECT_CONTEXTS.remove();
+        return depth;
+    }
+
+    static Actor activeEffectAuthor() {
+        Deque<EffectContext> stack = EFFECT_CONTEXTS.get();
+        EffectContext context = stack.peek();
+        if (context == null && stack.isEmpty()) EFFECT_CONTEXTS.remove();
+        return context == null ? null : context.author;
+    }
+
+    static int activeOriginContextDepth() {
+        Deque<OriginContext> stack = ORIGIN_CONTEXTS.get();
+        int depth = stack.size();
+        if (depth == 0) ORIGIN_CONTEXTS.remove();
         return depth;
     }
 
@@ -277,6 +408,12 @@ public final class WariumWorldMutationProtection {
         if (!stack.isEmpty() && stack.peek() == context) stack.pop();
         else stack.remove(context);
         if (stack.isEmpty()) EFFECT_CONTEXTS.remove();
+    }
+
+    private static void popOriginContext(Deque<OriginContext> stack, OriginContext context) {
+        if (!stack.isEmpty() && stack.peek() == context) stack.pop();
+        else stack.remove(context);
+        if (stack.isEmpty()) ORIGIN_CONTEXTS.remove();
     }
 
     private static Actor confirmedAuthor(ServerLevel level, Entity source) {
@@ -346,7 +483,39 @@ public final class WariumWorldMutationProtection {
         int mutationCount;
     }
 
-    private record EffectContext(ServerLevel level, Actor author) {}
+    private static final class EffectContext {
+        final ServerLevel level;
+        final Actor author;
+        final EntityEffectBudget budget;
+
+        EffectContext(ServerLevel level, Actor author, EntityEffectBudget budget) {
+            this.level = level;
+            this.author = author;
+            this.budget = budget;
+        }
+    }
+
+    static final class EntityEffectBudget {
+        private final int maximum;
+        private int checks;
+
+        EntityEffectBudget(int maximum) {
+            this.maximum = maximum;
+        }
+
+        boolean reserve() {
+            if (maximum < 0) return true;
+            if (!entityEffectCheckAvailable(checks, maximum)) return false;
+            checks++;
+            return true;
+        }
+    }
+
+    enum ToxicCloudProvenance { UNMARKED, MILITARY_V1, UNKNOWN_MARKER }
+
+    enum Origin { MILITARY_TOXIC_CLOUD, MILITARY_RADIATION }
+
+    record OriginContext(ServerLevel level, Origin origin) {}
 
     private record ExplosionCall(Entity source, double x, double y, double z, float radius) {
         private boolean matches(Explosion explosion) {
