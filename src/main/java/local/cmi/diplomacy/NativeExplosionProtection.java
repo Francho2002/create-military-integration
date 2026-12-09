@@ -1,0 +1,177 @@
+package local.cmi.diplomacy;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import local.cmi.core.Actor;
+import local.cmi.core.CombatServices;
+import local.cmi.core.TargetId;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.Vec3;
+
+/** Restricts the effects of native explosions whose exact source is established by the fixed JARs. */
+public final class NativeExplosionProtection {
+    private static final Set<String> SOURCE_IDS = Set.of("more_missiles:hunter_spear_missile");
+    private static final int MAX_BLOCKS = 12_000;
+    private static final int MAX_TERRITORY_CHUNKS = 256;
+    private static final int MAX_ENTITIES = 256;
+
+    private NativeExplosionProtection() {}
+
+    static boolean recognizesSourceId(String registryId) {
+        return registryId != null && SOURCE_IDS.contains(registryId);
+    }
+
+    static Actor selectSourceAuthor(net.minecraft.nbt.CompoundTag tag, Actor nativeOwner,
+                                    boolean nativeOwnerConfirmed) {
+        boolean hasCmiAttribution = tag != null && (tag.contains("cmiOwner") || tag.contains("cmiIff") ||
+                tag.contains("cmiPlatform") || tag.contains("cmiLaunchAttributionVersion"));
+        if (hasCmiAttribution) return CombatServices.projectileAuthor(tag);
+        return nativeOwnerConfirmed ? nativeOwner : null;
+    }
+
+    static boolean shouldRestrictEntity(boolean sourceIdentityConfirmed, boolean self,
+                                        boolean projectileTarget, boolean playerTarget,
+                                        boolean targetResolvable, boolean combatAuthorized,
+                                        boolean protectedForUnknownSource) {
+        if (self || projectileTarget) return false;
+        return sourceIdentityConfirmed
+                ? !targetResolvable || !combatAuthorized
+                : playerTarget || protectedForUnknownSource;
+    }
+
+    static boolean preserveOnEntityBudgetOverflow(boolean self, boolean projectileTarget) {
+        return self || projectileTarget;
+    }
+
+    /** Later than Architectury's HIGH-priority bridge, which dispatches FTB Chunks' explosion filter. */
+    public static void onDetonate(net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event) {
+        if (event == null || !(event.getLevel() instanceof ServerLevel level) ||
+                level.getServer() == null || !level.getServer().isSameThread()) return;
+
+        Entity source = event.getExplosion().getDirectSourceEntity();
+        if (source == null || source.level() != level || !recognizesSourceId(registryId(source))) return;
+
+        Actor author = confirmedAuthor(level, source);
+        Map<Long, FtbTerritoryAdapter.Territory> territoryByChunk = new HashMap<>();
+        restrictBlocks(level, event, territoryByChunk);
+        restrictEntities(level, event, source, author, territoryByChunk);
+    }
+
+    private static String registryId(Entity entity) {
+        var key = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        return key == null ? null : key.toString();
+    }
+
+    /** Accept only complete CMI launch attribution or the native owner of a Projectile. */
+    private static Actor confirmedAuthor(ServerLevel level, Entity source) {
+        try {
+            var tag = source.getPersistentData();
+            Actor nativeOwner = null;
+            boolean nativeOwnerConfirmed = false;
+            if (!tag.contains("cmiOwner") && !tag.contains("cmiIff") && !tag.contains("cmiPlatform") &&
+                    !tag.contains("cmiLaunchAttributionVersion") && source instanceof Projectile projectile &&
+                    projectile.getOwner() != null) {
+                nativeOwner = CombatServices.actor(level, projectile.getOwner());
+                nativeOwnerConfirmed = CombatServices.identityConfirmed(level, nativeOwner);
+            }
+            Actor actor = selectSourceAuthor(tag, nativeOwner, nativeOwnerConfirmed);
+            return CombatServices.identityConfirmed(level, actor) ? actor : null;
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private static void restrictBlocks(ServerLevel level,
+            net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event,
+            Map<Long, FtbTerritoryAdapter.Territory> territoryByChunk) {
+        var affected = event.getAffectedBlocks();
+        if (affected.size() > MAX_BLOCKS) {
+            // The event list already contains the effects retained by prior protection handlers.
+            affected.clear();
+            return;
+        }
+        var iterator = affected.iterator();
+        while (iterator.hasNext()) {
+            BlockPos block = iterator.next();
+            if (protectedPosition(level, block, territoryByChunk)) iterator.remove();
+        }
+    }
+
+    private static void restrictEntities(ServerLevel level,
+            net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event,
+            Entity source, Actor author,
+            Map<Long, FtbTerritoryAdapter.Territory> territoryByChunk) {
+        var affected = event.getAffectedEntities();
+        if (affected.size() > MAX_ENTITIES) {
+            // Never discard entities: remove only their participation in this explosion's effect list.
+            affected.removeIf(target -> target == null || !preserveOnEntityBudgetOverflow(target == source,
+                    projectileTarget(target)));
+            return;
+        }
+        var iterator = affected.iterator();
+        while (iterator.hasNext()) {
+            Entity target = iterator.next();
+            if (target == null) {
+                iterator.remove();
+                continue;
+            }
+            if (target == source || projectileTarget(target)) continue;
+            boolean resolvable = false;
+            boolean combatAuthorized = false;
+            boolean protectedForUnknownSource = true;
+            if (author != null) {
+                try {
+                    if (target.isAlive() && target.level() == level &&
+                            level.getEntity(target.getUUID()) == target) {
+                        var contact = CombatServices.resolve(level,
+                                new TargetId(TargetId.Kind.ENTITY, target.getUUID()));
+                        resolvable = contact.isPresent();
+                        combatAuthorized = resolvable && CombatServices.canEngage(level, author, contact.get());
+                    }
+                } catch (RuntimeException unavailable) {
+                    combatAuthorized = false;
+                }
+            } else {
+                protectedForUnknownSource = target.level() != level ||
+                        target instanceof net.minecraft.world.entity.player.Player ||
+                        protectedPosition(level, FtbTerritoryAdapter.validatedBlockPos(target.position(),
+                                level.getMinBuildHeight(), level.getMaxBuildHeight()), territoryByChunk);
+            }
+            if (shouldRestrictEntity(author != null, false, false,
+                    target instanceof net.minecraft.world.entity.player.Player, resolvable,
+                    combatAuthorized, protectedForUnknownSource)) iterator.remove();
+        }
+    }
+
+    private static boolean projectileTarget(Entity entity) {
+        return entity instanceof Projectile || CombatServices.projectile(entity);
+    }
+
+    private static boolean protectedPosition(ServerLevel level, BlockPos block,
+            Map<Long, FtbTerritoryAdapter.Territory> territoryByChunk) {
+        if (block == null || block.getY() < level.getMinBuildHeight() ||
+                block.getY() >= level.getMaxBuildHeight() || !level.getWorldBorder().isWithinBounds(block) ||
+                !level.hasChunkAt(block)) return true;
+        try {
+            long key = new ChunkPos(block).toLong();
+            FtbTerritoryAdapter.Territory territory = territoryByChunk.get(key);
+            if (territory == null) {
+                if (territoryByChunk.size() >= MAX_TERRITORY_CHUNKS)
+                    return FtbTerritoryAdapter.protectsNativeExplosion(null, false);
+                territory = FtbTerritoryAdapter.resolve(level, block, null);
+                territoryByChunk.put(key, territory);
+            }
+            boolean mineColoniesProtected = net.neoforged.fml.ModList.get().isLoaded("minecolonies") &&
+                    com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level, block);
+            return FtbTerritoryAdapter.protectsNativeExplosion(territory, mineColoniesProtected);
+        } catch (RuntimeException unavailable) {
+            return true;
+        }
+    }
+}

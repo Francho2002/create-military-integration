@@ -430,6 +430,11 @@ public final class FtbTerritoryAdapter {
         return territory.teamMember() || territory.ally() || !reciprocalWar;
     }
 
+    /** Native explosions get no CMI war exception; MineColonies remains an independent protection. */
+    static boolean protectsNativeExplosion(Territory territory, boolean mineColoniesProtected) {
+        return mineColoniesProtected || territory == null || territory.status() != Status.UNCLAIMED;
+    }
+
     /** Claimed territory may use the exception only for a current, distinct, reciprocal war. */
     static boolean allowsWarException(Territory territory, UUID attackerOwner) {
         return territory != null && territory.status() == Status.CLAIMED && attackerOwner != null &&
