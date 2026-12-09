@@ -18,9 +18,10 @@ public abstract class RadarControlNodeMenuAuthorizationMixin {
     @Inject(method = "clickMenuButton(Lnet/minecraft/world/entity/player/Player;I)Z",
             at = @At("HEAD"), cancellable = true, remap = false)
     private void cmi$authorizeButton(Player player, int buttonId, CallbackInfoReturnable<Boolean> callback) {
-        if (player.level().isClientSide || BetterMissilesNativeControls.canConfigureNode(
+        if (player != null && player.level().isClientSide) return;
+        if (player != null && BetterMissilesNativeControls.canConfigureNode(
                 player.level(), player, cmi$node())) return;
-        BetterMissilesNativeControls.reportNodeDenied(player);
+        if (player != null) BetterMissilesNativeControls.reportNodeDenied(player);
         callback.setReturnValue(false);
     }
 

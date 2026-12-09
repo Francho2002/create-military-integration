@@ -22,10 +22,10 @@ public abstract class RadarControlNodeBlockAuthorizationMixin {
             at = @At("HEAD"), cancellable = true, remap = false)
     private void cmi$authorizeNodeMenu(BlockState state, Level level, BlockPos pos, Player player,
                                        BlockHitResult hit, CallbackInfoReturnable<InteractionResult> callback) {
-        if (!(level instanceof ServerLevel serverLevel) || player.isShiftKeyDown() ||
-                !player.getMainHandItem().isEmpty()) return;
+        if (!(level instanceof ServerLevel serverLevel)) return;
+        if (player != null && (player.isShiftKeyDown() || !player.getMainHandItem().isEmpty())) return;
         if (!(level.getBlockEntity(pos) instanceof RadarControlNodeBlockEntity node) ||
-                BetterMissilesNativeControls.canConfigureNode(serverLevel, player, node)) return;
+                (player != null && BetterMissilesNativeControls.canConfigureNode(serverLevel, player, node))) return;
         BetterMissilesNativeControls.reportNodeDenied(player);
         callback.setReturnValue(InteractionResult.FAIL);
     }

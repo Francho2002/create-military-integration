@@ -28,6 +28,7 @@ import dev.lumareth.moremissiles.compat.createradars.block.entities.RadarControl
 import dev.lumareth.moremissiles.compat.createradars.menu.RadarControlNodeMenu;
 import dev.lumareth.moremissiles.entity.HunterSpearMissileEntity;
 import dev.lumareth.moremissiles.item.item.RadarToolkitItem;
+import dev.lumareth.moremissiles.utils.itemstates.ToolkitMode;
 
 /** Deterministic checks against the pinned Warium and Better Missiles compatibility boundary. */
 public final class WariumCompatibilityRegression {
@@ -184,6 +185,10 @@ public final class WariumCompatibilityRegression {
                 true, true, true, true, true, true, true, true, OWNER, OWNER, true);
         check(NativeConfigurationService.decide(ownerWithoutOp) == NativeConfigurationService.Denial.NONE,
                 "the production owner authorization path does not require an operator permission level");
+        NativeConfigurationService.AccessFacts unknownOwner = new NativeConfigurationService.AccessFacts(
+                true, true, true, true, true, true, true, false, null, OWNER, false);
+        check(NativeConfigurationService.decide(unknownOwner) == NativeConfigurationService.Denial.UNKNOWN_OWNER,
+                "a recognized persistent toolkit write cannot proceed without an authenticated owner identity");
         NativeConfigurationService.AccessFacts replaced = new NativeConfigurationService.AccessFacts(
                 true, true, true, true, false, true, true, true, OWNER, OWNER, true);
         check(NativeConfigurationService.decide(replaced) == NativeConfigurationService.Denial.COMPONENT_REPLACED,
@@ -194,7 +199,9 @@ public final class WariumCompatibilityRegression {
         try {
             return RadarControlNodeMenu.class.getMethod("clickMenuButton",
                     net.minecraft.world.entity.player.Player.class, int.class) != null &&
-                    RadarControlNodeMenu.class.getDeclaredMethod("saveData", RadarControlNodeBlockEntity.class) != null;
+                    RadarControlNodeMenu.class.getDeclaredMethod("saveData", RadarControlNodeBlockEntity.class) != null &&
+                    RadarControlNodeMenu.class.getMethod("removed", net.minecraft.world.entity.player.Player.class) != null &&
+                    GhostItemMenu.class.isAssignableFrom(RadarControlNodeMenu.class);
         } catch (ReflectiveOperationException missingApi) {
             return false;
         }
@@ -215,16 +222,30 @@ public final class WariumCompatibilityRegression {
         check(!BetterMissilesNativeControls.linkPair(NativeComponentOwnershipPolicy.Endpoint.HARDPOINT,
                         NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE, false),
                 "a hardpoint cannot be used as a link source to reverse the native operation");
-        check(BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.RADAR, true) &&
-                        BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE, true) &&
-                        BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.HARDPOINT, true) &&
-                        BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY, true) &&
-                        !BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.UNSUPPORTED, true) &&
-                        !BetterMissilesNativeControls.configurableTarget(NativeComponentOwnershipPolicy.Endpoint.HARDPOINT, false),
-                "native channel writes are owner-gated for every recognized linkable component, while link pairing remains narrower");
+        check(BetterMissilesNativeControls.writeEndpointSupported(NativeComponentOwnershipPolicy.Endpoint.RADAR) &&
+                        BetterMissilesNativeControls.writeEndpointSupported(NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY) &&
+                        !BetterMissilesNativeControls.writeEndpointSupported(NativeComponentOwnershipPolicy.Endpoint.UNSUPPORTED),
+                "persistent writes require a known production adapter; unknown linkable components fail closed");
+        check(BetterMissilesNativeControls.hasLivePendingSelection(new BlockPos(1, 2, 3), true) &&
+                        !BetterMissilesNativeControls.hasLivePendingSelection(new BlockPos(1, 2, 3), false) &&
+                        !BetterMissilesNativeControls.hasLivePendingSelection(null, true),
+                "the native stored position cannot authorize a link without its live server session");
         check(!BetterMissilesNativeControls.linkPair(NativeComponentOwnershipPolicy.Endpoint.CONTROL_NODE,
                         NativeComponentOwnershipPolicy.Endpoint.CONFIGURATION_ONLY, true),
                 "configuration-only Warium components do not become Better Missiles control-link endpoints");
+        check(BetterMissilesNativeControls.classifyToolkitUse(ToolkitMode.CONFIGURING, true, true, false, false) ==
+                        BetterMissilesNativeControls.ToolkitAction.CHANNEL_WRITE &&
+                        BetterMissilesNativeControls.classifyToolkitUse(ToolkitMode.CONFIGURING, true, false, false, true) ==
+                                BetterMissilesNativeControls.ToolkitAction.NO_MUTATION &&
+                        BetterMissilesNativeControls.classifyToolkitUse(ToolkitMode.LINKING, true, false, false, false) ==
+                                BetterMissilesNativeControls.ToolkitAction.SOURCE_SELECTION &&
+                        BetterMissilesNativeControls.classifyToolkitUse(ToolkitMode.LINKING, true, true, true, true) ==
+                                BetterMissilesNativeControls.ToolkitAction.LINK_WRITE &&
+                        BetterMissilesNativeControls.classifyToolkitUse(ToolkitMode.LINKING, true, true, true, false) ==
+                                BetterMissilesNativeControls.ToolkitAction.NO_MUTATION &&
+                        BetterMissilesNativeControls.classifyToolkitUse(ToolkitMode.LINKING, false, true, true, true) ==
+                                BetterMissilesNativeControls.ToolkitAction.NO_MUTATION,
+                "production classifies persistent channel/link writes separately from selection and read-only/no-op branches");
         check(BetterMissilesNativeControls.sameConfirmedOwner(OWNER, OWNER, true, true) &&
                         !BetterMissilesNativeControls.sameConfirmedOwner(OWNER, OTHER, true, true) &&
                         !BetterMissilesNativeControls.sameConfirmedOwner(OWNER, OWNER, false, true) &&
@@ -262,6 +283,13 @@ public final class WariumCompatibilityRegression {
         check(!session(OWNER, OWNER, overworld, overworld, source, source, 120, 121,
                         InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, true, true),
                 "the source block cannot be accepted again as the second endpoint");
+        check(!session(OWNER, OWNER, overworld, overworld, source, target, 120, 121,
+                        InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, true, true,
+                        ToolkitMode.CONFIGURING, false) &&
+                        !session(OWNER, OWNER, overworld, overworld, source, target, 120, 121,
+                                InteractionHand.MAIN_HAND, InteractionHand.MAIN_HAND, true, true, source, true, true,
+                                ToolkitMode.LINKING, true),
+                "changing toolkit mode or consuming a link makes the selection unusable");
     }
 
     private static boolean session(UUID player, UUID selectedPlayer, ResourceLocation dimension,
@@ -269,9 +297,19 @@ public final class WariumCompatibilityRegression {
                                    long now, long expiresAt, InteractionHand hand, InteractionHand selectedHand,
                                    boolean sameToolkit, boolean toolkitPresent, BlockPos nativeSelection,
                                    boolean sourceCurrent, boolean authorized) {
+        return session(player, selectedPlayer, dimension, selectedDimension, source, target, now, expiresAt,
+                hand, selectedHand, sameToolkit, toolkitPresent, nativeSelection, sourceCurrent, authorized,
+                ToolkitMode.LINKING, false);
+    }
+
+    private static boolean session(UUID player, UUID selectedPlayer, ResourceLocation dimension,
+                                   ResourceLocation selectedDimension, BlockPos source, BlockPos target,
+                                   long now, long expiresAt, InteractionHand hand, InteractionHand selectedHand,
+                                   boolean sameToolkit, boolean toolkitPresent, BlockPos nativeSelection,
+                                   boolean sourceCurrent, boolean authorized, ToolkitMode mode, boolean consumed) {
         return BetterMissilesNativeControls.linkSessionMatchesFacts(player, selectedPlayer, dimension,
                 selectedDimension, source, source, target, now, expiresAt, hand, selectedHand, sameToolkit,
-                toolkitPresent, nativeSelection, sourceCurrent, authorized);
+                toolkitPresent, nativeSelection, mode, consumed, sourceCurrent, authorized);
     }
 
     private static void serializedOwnershipShape() {

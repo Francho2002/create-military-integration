@@ -65,7 +65,7 @@ public final class CreateMilitaryIntegration {
         ProjectExplosiveInterception.captureManagedCannonShot(level,entity,actor);
     }
     private void stopped(ServerStoppedEvent event){NativeRadarDataLinkControls.clearAll();BetterMissilesNativeControls.clearAll();CombatServices.clear();local.cmi.weapons.CiwsCoordinator.clear();ProjectExplosiveInterception.clear();FtbDiplomacyService.clearRateLimits();local.cmi.diplomacy.FtbTerritoryAdapter.clearWarnings();}
-    private void loggedOut(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event){if(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player){FtbDiplomacyService.clearRateLimit(player.getUUID());NativeRadarDataLinkControls.clear(player.getUUID());BetterMissilesNativeControls.clear(player.getUUID());}}
+    private void loggedOut(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedOutEvent event){if(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer player){FtbDiplomacyService.clearRateLimit(player.getUUID());NativeRadarDataLinkControls.clear(player.getUUID());BetterMissilesNativeControls.clear(player);}}
     private void levelUnloaded(LevelEvent.Unload event){
         if(event.getLevel() instanceof ServerLevel level){local.cmi.weapons.CiwsCoordinator.clearDimension(level.dimension().location().toString());ProjectExplosiveInterception.clearDimension(level.dimension().location());}
     }
