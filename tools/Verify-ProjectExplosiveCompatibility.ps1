@@ -36,6 +36,12 @@ $observation = ReadSource 'src/main/java/local/cmi/core/ProjectExplosiveBombObse
 $neutralization = ReadSource 'src/main/java/local/cmi/core/NeutralizationPolicy.java'
 $coordinator = ReadSource 'src/main/java/local/cmi/weapons/CiwsCoordinator.java'
 $combat = ReadSource 'src/main/java/local/cmi/core/CombatServices.java'
+$neutralizationCandidate = SourceMethod $combat 'currentNeutralizationCandidate'
+$neutralize = SourceMethod $combat 'neutralize'
+$safePath = SourceMethod $coordinator 'safePath'
+$smallStateMixin = ReadSource 'src/main/java/local/cmi/mixin/safety/ProjectExplosiveSmallBombStateMixin.java'
+$bigStateMixin = ReadSource 'src/main/java/local/cmi/mixin/safety/ProjectExplosiveBigBombStateMixin.java'
+$cmiConfig = ReadSource 'src/main/java/local/cmi/core/CmiConfig.java'
 $interception = ReadSource 'src/main/java/local/cmi/mixin/safety/CannonInterceptionMixin.java'
 $integration = ReadSource 'src/main/java/local/cmi/CreateMilitaryIntegration.java'
 $gradle = ReadSource 'build.gradle'
@@ -72,12 +78,20 @@ Check ($null -ne $held -and $held.Contains('ProjectExplosiveCompatibility.isConv
 Check ($null -ne $fresh -and $fresh.Contains('ProjectExplosiveCompatibility.blocksAutomaticCiws(expected)')) 'generic fresh-track path remains closed to PE outside the explicit conventional branch'
 Check ($coordinator.Contains('radar.getTracks()') -and !$coordinator.Contains('CombatServices.contacts(') -and
     !$coordinator.Contains('getAllEntities(') -and !$coordinator.Contains('Sensor.scan(')) 'CIWS sensor remains the linked physical radar only'
-Check ($coordinator.Contains('CombatServices.relation(level, actor, contact)') -and $coordinator.Contains('CombatServices.canEngage(level, actor, contact)') -and
-    $coordinator.Contains('TrajectorySafety.clear(') -and $coordinator.Contains('CombatServices.reserve(') -and
-    $coordinator.Contains('WeaponAdapters.fire(')) 'IFF, trajectory, reservation and native-fire gates remain present'
+Check ($coordinator.Contains('CombatServices.relation(level, actor, contact)') -and
+    $coordinator.Contains('CombatServices.canEngageWithoutTerritorialDefense(level, actor, current)') -and
+    $null -ne $safePath -and $safePath.Contains('TrajectorySafety.clearForAuthorizedTransit(') -and
+    $coordinator.Contains('CombatServices.reserve(level, current.id(), identity') -and
+    $coordinator.Contains('WeaponAdapters.fire(level, cannon)')) 'current IFF, contextual transit, reservation and native-fire gates remain present'
 Check (!$combat.Contains('projectexplosive:') -and $combat.Contains('AbstractCannonProjectile') -and
-    $combat.Contains('wariumce:radar_spear_missile_projectile') -and $combat.Contains('NeutralizationPolicy.allows(key.toString(),projectile(e))')) 'legacy CBC/Warium recognition is preserved and destructive permission is separately centralized'
-Check ($neutralization.Contains('classifyRegistryId(registryId).neutralizable()') -and $combat.Contains('!neutralizable(e)')) 'CombatServices.neutralize requires the independent neutralization policy'
+    $combat.Contains('wariumce:radar_spear_missile_projectile') -and
+    $combat.Contains('return NeutralizationPolicy.allows(registryId,legacyProjectileClassification(')) 'legacy CBC/Warium recognition is preserved and destructive permission is separately centralized'
+Check ($neutralization.Contains('classifyRegistryId(registryId).neutralizable()') -and
+    $null -ne $neutralizationCandidate -and
+    $combat.Contains('NeutralizationPolicy.authorizes(registryId,true,recognized,attackerConfirmed,') -and
+    $combat.Contains('NeutralizationPolicy.executeIfAuthorized(registryId,true,recognized,attackerConfirmed,') -and
+    $null -ne $neutralize -and $neutralize.Contains('currentNeutralizationCandidate(') -and
+    $neutralize.Contains('candidate.execute()')) 'CombatServices.neutralize re-resolves the target and executes only through the independent neutralization policy'
 Check ($interception.Contains('ProjectExplosiveCompatibility.isProjectExplosive(other)') -and
     $interception.Contains('ProjectExplosiveInterception.canHit(self,l,other)') -and
     $interception.Contains('ProjectExplosiveInterception.onPhysicalCbcHit(self,l,other)') -and
@@ -91,6 +105,12 @@ Check ($observation.Contains('RadarScanningFilterAccess)(Object)scanning).cmi$sc
     $observation.Contains('radar.isRunning()') -and $observation.Contains('level.getBlockEntity(radar.getWorldPos()) != radar')) 'adapter requires active loaded physical radar and scanProjectiles filter'
 Check ($observation.Contains('new Decision(true, false, false, Rejection.AWAITING_PE_02B_AUTHORIZATION)') -and
     $observation.Contains('decision.acquisitionAuthorized()') -and $observation.Contains('decision.neutralizationAuthorized()')) 'future eligibility never becomes acquisition or destructive permission'
+Check ($smallStateMixin.Contains('@Pseudo') -and $bigStateMixin.Contains('@Pseudo') -and
+    $smallStateMixin.Contains('@Mixin(targets = "lil1llilol11.lo1i1iloioil.') -and
+    $bigStateMixin.Contains('@Mixin(targets = "lil1llilol11.lo1i1iloioil.') -and
+    !$smallStateMixin.Contains('import lil1llilol11.') -and !$bigStateMixin.Contains('import lil1llilol11.')) 'exact PE state bridges use optional string targets with no hard class imports'
+Check ($cmiConfig.Contains('.define("projectExplosiveConventionalBombInterception", false)') -and
+    $cmiConfig.Contains('ModList.get().isLoaded(ProjectExplosiveCompatibility.MOD_ID)')) 'experimental PE interception defaults OFF and remains inert when the optional mod is absent'
 Check ($regression.Contains('owner null still cannot authorize fire') -and $regression.Contains('Relation.FRIEND') -and
     $regression.Contains('ICBM remains blocked for CIWS') -and $regression.Contains('projectexplosive:unknown')) 'regression covers identity, IFF and unknown PE IDs'
 

@@ -55,7 +55,7 @@ function Source([string]$relative) { Get-Content -Raw -LiteralPath (Join-Path $r
 
 Pinned $CBC 'createbigcannons-5.11.7+mc.1.21.1.jar'
 Pinned $NeoWarfare 'cbcmodernwarfare-0.0.6v+mc.1.21.1-neoforge.jar'
-Pinned $Radars 'create-radars-0.4.9.4.jar'
+Pinned $Radars 'create_radar-5.1.3-1.21.1.jar'
 HashIs $ProjectExplosive '3CBF5A76D8B6123A489DF54F0165C31DF6C5F6993DD07E9506232FCB3F3CEBB2' 'Project: Explosive 0.7.2-beta'
 Check ((& javap -version 2>&1 | Out-String).Trim() -match '^21\.') 'javap runs on Java 21'
 
@@ -198,7 +198,8 @@ Check ($collisionMixin.Contains('ProjectExplosiveInterception.canHit(self,l,othe
 Check ($collisionMixin -match '(?s)if\(!self\.getPersistentData\(\)\.getBoolean\("cmiManagedShot"\)\)return;\s*cir\.setReturnValue\(ProjectExplosiveInterception\.canHit' -and
     $collisionMixin -match '(?s)if\(!self\.getPersistentData\(\)\.getBoolean\("cmiManagedShot"\)\)return;\s*cir\.setReturnValue\(ProjectExplosiveInterception\.onPhysicalCbcHit') 'unmanaged CBC shots preserve native PE filter and callback behavior'
 Check ($ciws.Contains('ProjectExplosiveBombObservation.authorizeCiwsTrack') -and
-    $ciws.Contains('ProjectExplosiveInterception.fireWithPermit') -and $ciws.Contains('TrajectorySafety.clear(') -and
+    $ciws.Contains('ProjectExplosiveInterception.fireWithPermit') -and $ciws.Contains('safePath(') -and
+    $ciws.Contains('TrajectorySafety.clearForAuthorizedTransit(') -and
     $ciws.Contains('WeaponAdapters.fire(') -and $ciws.Contains('MAX_TRACKS = 128, MAX_CANDIDATES = 8')) 'CIWS reuses physical radar, existing trajectory checks/native firing and current fixed budgets'
 Check ($ciws.Contains('requiresMotionConfidence(target)') -and
     $ciws.Contains('ProjectExplosiveCompatibility.isConventionalBomb(target)') -and
