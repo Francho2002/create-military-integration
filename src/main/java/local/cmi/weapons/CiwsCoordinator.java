@@ -24,6 +24,7 @@ import local.cmi.core.Actor;
 import local.cmi.core.CombatServices;
 import local.cmi.core.MilitaryContact;
 import local.cmi.core.MountedBlockReference;
+import local.cmi.core.NativeRadarNetworkBinding;
 import local.cmi.core.ProjectExplosiveCompatibility;
 import local.cmi.core.ProjectExplosiveBombObservation;
 import local.cmi.core.Relation;
@@ -93,7 +94,9 @@ public final class CiwsCoordinator {
         return mount.getPersistentData().contains(MODE);
     }
 
-    public static String bindRadar(ServerLevel level, BlockPos mountPos, BlockPos radarPos, UUID player) {
+    public static String bindRadar(ServerLevel level, BlockPos mountPos, BlockPos radarPos,
+                                   BlockPos networkControllerPos,
+                                   com.happysg.radar.api.network.RadarNetworkView selectedNetwork, UUID player) {
         BlockEntity be = level.hasChunkAt(mountPos) ? level.getBlockEntity(mountPos) : null;
         if (!(be instanceof CompactCannonMountBlockEntity mount)) return "mount must be a loaded Neo Warfare compact mount";
         if (!mainLevel(level, mountPos) || !mainLevel(level, radarPos)) return "Sable plot-mounted radar/mount is not supported";
@@ -103,14 +106,15 @@ public final class CiwsCoordinator {
         if (!level.hasChunkAt(radarPos)) return "radar chunk is not loaded";
         BlockEntity radarBe = level.getBlockEntity(radarPos);
         if (!realRadar(radarBe)) return "radar must be a Stationary Radar or Radar Bearing";
+        if (!NativeRadarNetworkBinding.selectedNetworkIsCurrent(level, networkControllerPos, selectedNetwork, radarPos))
+            return "radar is no longer a member of the selected native Data Link network";
         Actor radarOwner = CombatServices.actor(level, radarPos);
         if (radarOwner.owner() == null || !actor.owner().equals(radarOwner.owner())) return "radar and mount must have the same known CMI owner";
         if (!running((IRadar)radarBe)) return "radar is stopped or unavailable";
         clearLock(level, mount);
         MOTION.clearMount(level.dimension().location().toString(), mountPos.asLong());
         CompoundTag data = mount.getPersistentData();
-        data.putString(RADAR_DIM, level.dimension().location().toString());
-        data.putLong(RADAR_POS, radarPos.asLong());
+        NativeRadarNetworkBinding.write(data, level, networkControllerPos, radarPos, RADAR_DIM, RADAR_POS);
         data.put("cmiRadarReference", MountedBlockReference.world(level.dimension().location(), radarPos).save());
         clearDeferred(data);
         mount.setChanged();
@@ -617,6 +621,8 @@ public final class CiwsCoordinator {
         CompoundTag data = mount.getPersistentData();
         if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new Binding(null, "select a running radar in the Create: Radars Data Link network first");
         if (!level.dimension().location().toString().equals(data.getString(RADAR_DIM))) return new Binding(null, "radar must be in this dimension");
+        if (!NativeRadarNetworkBinding.persistedNetworkIsCurrent(level, data, RADAR_DIM, RADAR_POS))
+            return new Binding(null, "linked radar is no longer a member of its selected native Data Link network");
         BlockPos pos = BlockPos.of(data.getLong(RADAR_POS));
         if (!level.hasChunkAt(pos) || !mainLevel(level, pos)) return new Binding(null, "radar chunk missing or radar is in a Sable plot");
         BlockEntity be = level.getBlockEntity(pos);

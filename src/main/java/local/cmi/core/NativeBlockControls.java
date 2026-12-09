@@ -3,6 +3,7 @@ package local.cmi.core;
 import com.simibubi.create.AllItems;
 import com.simibubi.create.api.event.BlockEntityBehaviourEvent;
 import com.simibubi.create.foundation.blockEntity.behaviour.CenteredSideValueBoxTransform;
+import com.simibubi.create.foundation.blockEntity.behaviour.BehaviourType;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueSettingsBehaviour;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 import java.util.Locale;
@@ -16,20 +17,28 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 /** Contextual, server-authorized controls that reuse Create and the native block interactions. */
 public final class NativeBlockControls {
     private static final String CIWS_MODE = "cmiCIWS";
+    private static final BehaviourType<ScrollValueBehaviour> CIWS_BEHAVIOUR_TYPE = new BehaviourType<>("cmi_ciws_mode");
 
     private NativeBlockControls() {}
 
     public static void attachCreateBehaviours(BlockEntityBehaviourEvent event) {
         event.forType(riftyboi.cbcmodernwarfare.index.CBCModernWarfareBlockEntities.COMPACT_MOUNT.get(),
-                mount -> event.attach(new CiwsModeBehaviour(mount)));
+                mount -> {
+                    // A private BehaviourType avoids replacing a Create/third-party scroll control.
+                    event.remove(CIWS_BEHAVIOUR_TYPE);
+                    event.attach(new CiwsModeBehaviour(mount));
+                });
     }
 
     public static void rightClick(PlayerInteractEvent.RightClickBlock event) {
+        if (!NativeControlsPolicy.canHandleBlockControl(event.isCanceled(),
+                event.getUseBlock() == TriState.FALSE, event.getUseItem() == TriState.FALSE, event.getHand())) return;
         BlockEntity component = event.getLevel().getBlockEntity(event.getPos());
         Player player = event.getEntity();
         boolean interceptor = component instanceof riftyboi.cbcmodernwarfare.munitions.munitions_contraption_launcher.guidance.infrared_homing.InfraredSeekerGuidanceBlockEntity &&
@@ -167,6 +176,8 @@ public final class NativeBlockControls {
             between(0, 1).requiresWrench().withFormatter(value -> Component.translatable(
                     value == 1 ? "cmi.control.ciws.on" : "cmi.control.ciws.off").getString());
         }
+
+        @Override public BehaviourType<?> getType() { return CIWS_BEHAVIOUR_TYPE; }
 
         @Override public void initialize() {
             super.initialize();

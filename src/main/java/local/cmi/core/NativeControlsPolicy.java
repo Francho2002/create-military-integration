@@ -1,10 +1,12 @@
 package local.cmi.core;
 
 import java.util.UUID;
+import java.util.Collection;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
 
 /** Pure state gates shared by contextual controls and their deterministic regressions. */
 public final class NativeControlsPolicy {
@@ -39,5 +41,30 @@ public final class NativeControlsPolicy {
         return player != null && expectedPlayer != null && player.equals(expectedPlayer) &&
                 dimension != null && dimension.equals(expectedDimension) && selected != null && selected.equals(expectedSelected) &&
                 now <= expiresAt;
+    }
+
+    public static boolean pendingLinkSessionMatches(UUID player, UUID expectedPlayer, ResourceLocation dimension,
+                                                    ResourceLocation expectedDimension, BlockPos selected,
+                                                    BlockPos expectedSelected, long now, long expiresAt,
+                                                    boolean sameHand, boolean sameStack, boolean dataLinkHeld) {
+        return pendingLinkMatches(player, expectedPlayer, dimension, expectedDimension, selected, expectedSelected,
+                now, expiresAt) && sameHand && sameStack && dataLinkHeld;
+    }
+
+    public static boolean canCaptureDataLink(boolean canceled, boolean useBlockDenied, boolean useItemDenied) {
+        return !canceled && !useBlockDenied && !useItemDenied;
+    }
+
+    public static boolean canHandleBlockControl(boolean canceled, boolean useBlockDenied, boolean useItemDenied,
+                                                InteractionHand hand) {
+        return !canceled && !useBlockDenied && !useItemDenied && hand == InteractionHand.MAIN_HAND;
+    }
+
+    public static boolean exactSingleRadarNetwork(ResourceLocation expectedDimension, ResourceLocation actualDimension,
+                                                  BlockPos expectedController, BlockPos actualController,
+                                                  BlockPos expectedRadar, Collection<? extends BlockPos> radarPositions) {
+        return expectedDimension != null && expectedDimension.equals(actualDimension) &&
+                expectedController != null && expectedController.equals(actualController) && expectedRadar != null &&
+                radarPositions != null && radarPositions.size() == 1 && radarPositions.contains(expectedRadar);
     }
 }

@@ -3,6 +3,7 @@ package local.cmi.core;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -76,6 +77,45 @@ public final class NativeControlsIntegrationRegression {
                         !NativeControlsPolicy.pendingLinkMatches(OWNER, OWNER, DIM, ResourceLocation.parse("minecraft:the_nether"),
                                 CONTROLLER, CONTROLLER, 40, 80),
                 "expired, cross-player and cross-dimension Data Link selections are rejected");
+        check(NativeControlsPolicy.pendingLinkSessionMatches(OWNER, OWNER, DIM, DIM, CONTROLLER, CONTROLLER,
+                        40, 80, true, true, true),
+                "a pending link session requires and accepts its original player, hand, stack, item and controller");
+        check(!NativeControlsPolicy.pendingLinkSessionMatches(OWNER, OWNER, DIM, DIM, CONTROLLER, CONTROLLER,
+                        40, 80, false, true, true) &&
+                        !NativeControlsPolicy.pendingLinkSessionMatches(OWNER, OWNER, DIM, DIM, CONTROLLER, CONTROLLER,
+                                40, 80, true, false, true) &&
+                        !NativeControlsPolicy.pendingLinkSessionMatches(OWNER, OWNER, DIM, DIM, CONTROLLER, CONTROLLER,
+                                40, 80, true, true, false) &&
+                        !NativeControlsPolicy.pendingLinkSessionMatches(OWNER, OWNER, DIM, DIM, CONTROLLER, CONTROLLER,
+                                81, 80, true, true, true),
+                "changed hand/stack/tool and expired link sessions are rejected");
+        check(NativeControlsPolicy.canCaptureDataLink(false, false, false) &&
+                        !NativeControlsPolicy.canCaptureDataLink(true, false, false) &&
+                        !NativeControlsPolicy.canCaptureDataLink(false, true, false) &&
+                        !NativeControlsPolicy.canCaptureDataLink(false, false, true),
+                "cancelled or denied block/item events cannot start a native link session");
+        check(NativeControlsPolicy.canHandleBlockControl(false, false, false,
+                        net.minecraft.world.InteractionHand.MAIN_HAND) &&
+                        !NativeControlsPolicy.canHandleBlockControl(true, false, false,
+                                net.minecraft.world.InteractionHand.MAIN_HAND) &&
+                        !NativeControlsPolicy.canHandleBlockControl(false, true, false,
+                                net.minecraft.world.InteractionHand.MAIN_HAND) &&
+                        !NativeControlsPolicy.canHandleBlockControl(false, false, true,
+                                net.minecraft.world.InteractionHand.MAIN_HAND) &&
+                        !NativeControlsPolicy.canHandleBlockControl(false, false, false,
+                                net.minecraft.world.InteractionHand.OFF_HAND),
+                "contextual mutations accept only one uncancelled main-hand interaction");
+        check(NativeControlsPolicy.exactSingleRadarNetwork(DIM, DIM, CONTROLLER, CONTROLLER,
+                        new BlockPos(12, 70, -4), List.of(new BlockPos(12, 70, -4))) &&
+                        !NativeControlsPolicy.exactSingleRadarNetwork(DIM, DIM, CONTROLLER, new BlockPos(99, 70, 2),
+                                new BlockPos(12, 70, -4), List.of(new BlockPos(12, 70, -4))) &&
+                        !NativeControlsPolicy.exactSingleRadarNetwork(DIM, DIM, CONTROLLER, CONTROLLER,
+                                new BlockPos(12, 70, -4), List.of()) &&
+                        !NativeControlsPolicy.exactSingleRadarNetwork(DIM, DIM, CONTROLLER, CONTROLLER,
+                                new BlockPos(12, 70, -4), List.of(new BlockPos(12, 70, -4), new BlockPos(13, 70, -4))) &&
+                        !NativeControlsPolicy.exactSingleRadarNetwork(DIM, ResourceLocation.parse("minecraft:the_nether"),
+                                CONTROLLER, CONTROLLER, new BlockPos(12, 70, -4), List.of(new BlockPos(12, 70, -4))),
+                "native radar membership requires the same dimension/controller and exactly the selected single radar");
 
         String controls = Files.readString(Path.of("src/main/java/local/cmi/core/NativeBlockControls.java"));
         String links = Files.readString(Path.of("src/main/java/local/cmi/core/NativeRadarDataLinkControls.java"));
@@ -88,8 +128,27 @@ public final class NativeControlsIntegrationRegression {
                 "interceptor and Radar Spear controls reuse typed persistence and current automation gates");
         check(links.contains("RadarDataLinkRegistry.register") && links.contains("RadarDataLinkInteractionRegistry.register") &&
                         links.contains("NativeConfigurationService.authorize") && links.contains("selectedEndpointStillValid") &&
-                        links.contains("RadarNetworkApi.getRadarPositions"),
+                        links.contains("RadarNetworkApi.getNetworkView") && links.contains("NativeRadarNetworkBinding.selectedNetworkIsCurrent"),
                 "Data Link integration uses the pinned native registries and revalidates both ends");
+        check(links.contains("dataLinkStack() != pending.dataLinkStack()") && links.contains("event.getHand()") &&
+                        links.contains("tickPlayer") && links.contains("clearAll()") && !links.contains("Comparator") &&
+                        !links.contains(".min("),
+                "link sessions are tied to the exact hand/stack, cleaned on expiry/shutdown, and never choose an arbitrary radar");
+        String networkBinding = Files.readString(Path.of("src/main/java/local/cmi/core/NativeRadarNetworkBinding.java"));
+        check(networkBinding.contains("RadarNetworkApi.getNetworkView") &&
+                        networkBinding.contains("RadarNetworkApi.getNetworkController") &&
+                        networkBinding.contains("level.hasChunkAt(controllerPos)") &&
+                        networkBinding.contains("persistedNetworkIsCurrent"),
+                "stored weapon references retain authority only while the loaded native network still contains the radar");
+        check(controls.contains("canHandleBlockControl") && controls.contains("CIWS_BEHAVIOUR_TYPE") &&
+                        controls.contains("event.remove(CIWS_BEHAVIOUR_TYPE)") &&
+                        controls.contains("getType() { return CIWS_BEHAVIOUR_TYPE; }"),
+                "block interactions respect cancellation and use a private Create behavior type to avoid collisions");
+        String coordinator = Files.readString(Path.of("src/main/java/local/cmi/weapons/CiwsCoordinator.java"));
+        String spearSource = Files.readString(Path.of("src/main/java/local/cmi/missiles/RadarSpearAutomation.java"));
+        check(coordinator.contains("persistedNetworkIsCurrent") && spearSource.contains("persistedNetworkIsCurrent") &&
+                        coordinator.contains("NativeRadarNetworkBinding.write") && spearSource.contains("NativeRadarNetworkBinding.write"),
+                "both CIWS and Radar Spear consumers validate and persist the native network identity");
         check(service.contains("selectedEndpointStillValid") && service.contains("resolved.blockEntity() != previous.component()"),
                 "a distant first Data Link endpoint is rechecked by instance and owner without requiring simultaneous reach");
         check(links.contains("RadarDataLinkEndpointType.CUSTOM") && links.contains("CombatServices.sableSubLevelAt") &&
