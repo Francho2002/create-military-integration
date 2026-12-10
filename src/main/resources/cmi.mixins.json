@@ -23,7 +23,6 @@
     "missiles.RadarSpearArrowCollisionMixin",
     "missiles.RadarSpearFlightMixin",
     "safety.RadarBearingMixin",
-    "safety.FireControllerPersistenceMixin",
     "safety.BallisticSafetyMixin",
     "safety.CannonInterceptionMixin",
     "safety.FtbChunksWarExplosionMixin",
