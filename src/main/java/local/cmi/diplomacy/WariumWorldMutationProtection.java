@@ -29,7 +29,9 @@ public final class WariumWorldMutationProtection {
     private static final ThreadLocal<Deque<Scope>> SCOPES = ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<EffectContext>> EFFECT_CONTEXTS =
             ThreadLocal.withInitial(ArrayDeque::new);
-    private static final ThreadLocal<Deque<AirWarEffectContext>> AIR_WAR_EFFECT_CONTEXTS =
+    private static final ThreadLocal<Deque<AirWarExplosionContext>> AIR_WAR_EXPLOSION_CONTEXTS =
+            ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<Deque<AirWarDamageContext>> AIR_WAR_DAMAGE_CONTEXTS =
             ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<OriginContext>> ORIGIN_CONTEXTS =
             ThreadLocal.withInitial(ArrayDeque::new);
@@ -134,63 +136,106 @@ public final class WariumWorldMutationProtection {
      * authorship; absence or contradiction leaves the effect subject to the unknown-source policy.
      */
     public static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates, Runnable action) {
-        runEntityEffectOperation(world, sourceCandidates, -1, false, action);
+        runEntityEffectOperation(world, sourceCandidates, -1, false, false, action);
     }
 
     /** Bounds one exact native weapon-effect operation while retaining verified source identity when present. */
     public static void runBoundedEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
             Runnable action) {
-        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, false, action);
+        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, false, false, action);
     }
 
-    /** Bounds a verified Air War effect operation and marks only its synchronous explosion event. */
+    /** Bounds one Air War effect operation; explosion identity is scoped separately at its exact callsite. */
     public static void runAirWarEffectOperation(LevelAccessor world, Entity source, Runnable action) {
-        if (action == null) return;
-        ServerLevel level = world instanceof ServerLevel server ? server : null;
-        Deque<AirWarEffectContext> stack = AIR_WAR_EFFECT_CONTEXTS.get();
-        AirWarEffectContext context = new AirWarEffectContext(level, source);
-        stack.push(context);
-        try {
-            runBoundedEntityEffectOperation(world, source == null ? null : new Entity[] {source}, action);
-        } finally {
-            popAirWarEffectContext(stack, context);
-        }
+        runAirWarEntityEffectOperation(world, source == null ? null : new Entity[] {source}, action);
+    }
+
+    /** Bounds a complete Air War entity-effect flow, sharing its budget with nested Air War checks. */
+    public static void runAirWarEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
+            Runnable action) {
+        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS,
+                false, true, action);
     }
 
     /** Applies the current CMI entity-protection policy to one exact Air War damage target. */
     public static boolean allowAirWarEntityEffect(LevelAccessor world, Entity source, Entity target) {
         if (target == null) return false;
+        if (world == null || target.level() != world) return false;
+        if (target.level().isClientSide()) return true;
+        if (!(world instanceof ServerLevel level) || level.getServer() == null ||
+                !level.getServer().isSameThread()) return false;
+
+        if (isCurrentAirWarEntityEffectContext(level, source)) return allowEntityEffect(target);
+
         boolean[] allowed = {false};
-        runAirWarEffectOperation(world, source, () -> allowed[0] = allowEntityEffect(target));
+        runAirWarEffectOperation(level, source, () -> allowed[0] = allowEntityEffect(target));
         return allowed[0];
+    }
+
+    /** Scopes the exact delayed Air War callback so dependent native effects can follow hurt's actual result. */
+    public static void runAirWarDamageCallback(Runnable action) {
+        if (action == null) return;
+        Deque<AirWarDamageContext> stack = AIR_WAR_DAMAGE_CONTEXTS.get();
+        AirWarDamageContext context = new AirWarDamageContext();
+        stack.push(context);
+        try {
+            action.run();
+        } finally {
+            popAirWarDamageContext(stack, context);
+        }
+    }
+
+    /** Records the result at Air War's exact LivingEntity.hurt callsite. */
+    public static void recordAirWarDamageResult(boolean applied) {
+        AirWarDamageContext context = AIR_WAR_DAMAGE_CONTEXTS.get().peek();
+        if (context != null) context.applied = applied;
+    }
+
+    /** True only after this exact callback's native hurt call returned true. */
+    public static boolean airWarDamageApplied() {
+        AirWarDamageContext context = AIR_WAR_DAMAGE_CONTEXTS.get().peek();
+        return context != null && context.applied;
+    }
+
+    /** Runs an exact Air War callback side effect only after its native hurt call succeeds. */
+    public static void runAirWarSecondaryEffectIfDamageApplied(Runnable action) {
+        if (action != null && airWarDamageApplied()) action.run();
     }
 
     /** Bounded context for exact Project: Explosive effect routes; unlike shared Warium calls it fails closed unscoped. */
     public static void runBoundedProjectExplosiveEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
             Runnable action) {
-        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, true, action);
+        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, true, false, action);
     }
 
     /** Bounded context for the exact PE smoke helper, whose static API carries no source entity. */
     public static void runBoundedUnattributedProjectExplosiveEffectOperation(LevelAccessor world, Runnable action) {
-        runEntityEffectOperation(world, null, MAX_MILITARY_ENTITY_EFFECT_CHECKS, true, action);
+        runEntityEffectOperation(world, null, MAX_MILITARY_ENTITY_EFFECT_CHECKS, true, false, action);
     }
 
     /** Bounds per-target policy reads for C4's recurring toxic-cloud and bomb-radiation effects. */
     public static void runBoundedUnattributedEntityEffectOperation(LevelAccessor world, Runnable action) {
-        runEntityEffectOperation(world, null, MAX_MILITARY_ENTITY_EFFECT_CHECKS, false, action);
+        runEntityEffectOperation(world, null, MAX_MILITARY_ENTITY_EFFECT_CHECKS, false, false, action);
     }
 
     private static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
             int maxEffectChecks, boolean projectExplosive, Runnable action) {
+        runEntityEffectOperation(world, sourceCandidates, maxEffectChecks, projectExplosive, false, action);
+    }
+
+    private static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
+            int maxEffectChecks, boolean projectExplosive, boolean airWarEffect, Runnable action) {
         if (action == null) return;
         Deque<Scope> stack = SCOPES.get();
         ServerLevel level = world instanceof ServerLevel server ? server : null;
         Scope scope = operationScope(level, stack.peek());
         Actor author = confirmedEffectAuthor(level, sourceCandidates);
         Deque<EffectContext> effectContexts = EFFECT_CONTEXTS.get();
-        EffectContext effectContext = new EffectContext(level, author, new EntityEffectBudget(maxEffectChecks),
-                projectExplosive);
+        EffectContext parent = effectContexts.peek();
+        EntityEffectBudget budget = airWarEffect && parent != null && parent.airWarEffect &&
+                parent.level == level ? parent.budget : new EntityEffectBudget(maxEffectChecks);
+        EffectContext effectContext = new EffectContext(level, author, budget, projectExplosive,
+                airWarEffect, sourceCandidates);
         stack.push(scope);
         effectContexts.push(effectContext);
         try {
@@ -203,7 +248,7 @@ public final class WariumWorldMutationProtection {
 
     /** Scope a verified coordinate-only secondary effect; it carries no inferred author. */
     public static void runUnattributedEntityEffectOperation(LevelAccessor world, Runnable action) {
-        runEntityEffectOperation(world, null, -1, false, action);
+        runEntityEffectOperation(world, null, -1, false, false, action);
     }
 
     /** Scope only the two bytecode-verified gas-bomb callers that create military toxic clouds. */
@@ -447,6 +492,55 @@ public final class WariumWorldMutationProtection {
         }
     }
 
+    /** Scopes only the exact Air War Level.explode call verified in safeExplode. */
+    public static Explosion runAirWarExplosionCall(Level level, Entity source, double x, double y, double z,
+            float radius, Supplier<Explosion> action) {
+        if (level == null || action == null) return null;
+        return runAirWarExplosionCallContext(level, source, x, y, z, radius, action);
+    }
+
+    /** Production scope body shared by the exact callsite and deterministic regression flow. */
+    static <T> T runAirWarExplosionCallContext(Object levelIdentity, Entity source, double x, double y, double z,
+            float radius, Supplier<T> action) {
+        if (levelIdentity == null || action == null) return null;
+        Deque<AirWarExplosionContext> stack = AIR_WAR_EXPLOSION_CONTEXTS.get();
+        AirWarExplosionContext context = AirWarExplosionContext.forCall(levelIdentity, source, x, y, z, radius);
+        stack.push(context);
+        try {
+            return action.get();
+        } finally {
+            popAirWarExplosionContext(stack, context);
+        }
+    }
+
+    static void runAirWarExplosionCallContext(Object levelIdentity, Entity source, double x, double y, double z,
+            float radius, Runnable action) {
+        if (action == null) return;
+        runAirWarExplosionCallContext(levelIdentity, source, x, y, z, radius, () -> {
+            action.run();
+            return null;
+        });
+    }
+
+    /** Scopes only the exact Explosion instance used by Air War's projectile-impact utility. */
+    public static void runAirWarExplosionInstance(Explosion explosion, Runnable action) {
+        if (explosion == null || action == null) return;
+        runAirWarExplosionInstanceContext(explosion, action);
+    }
+
+    /** Production scope body shared by the exact callsite and deterministic regression flow. */
+    static void runAirWarExplosionInstanceContext(Object explosionIdentity, Runnable action) {
+        if (explosionIdentity == null || action == null) return;
+        Deque<AirWarExplosionContext> stack = AIR_WAR_EXPLOSION_CONTEXTS.get();
+        AirWarExplosionContext context = AirWarExplosionContext.forInstance(explosionIdentity);
+        stack.push(context);
+        try {
+            action.run();
+        } finally {
+            popAirWarExplosionContext(stack, context);
+        }
+    }
+
     /** True only while a null-source explosion is synchronously inside a verified Warium Level.explode call. */
     public static boolean isCurrentWariumExplosion(ServerLevel level, Explosion explosion) {
         Scope scope = current(level);
@@ -455,18 +549,31 @@ public final class WariumWorldMutationProtection {
                 scope.explosionCall.matches(explosion);
     }
 
-    /** True only while the explosion is synchronously inside an audited Air War effect method. */
+    /** True only for the exact Air War explosion call or object currently dispatching its event. */
     public static boolean isCurrentAirWarExplosion(ServerLevel level, Explosion explosion) {
         if (level == null || explosion == null || level.getServer() == null ||
                 !level.getServer().isSameThread()) return false;
-        Deque<AirWarEffectContext> stack = AIR_WAR_EFFECT_CONTEXTS.get();
-        AirWarEffectContext context = stack.peek();
-        if (context == null || context.level != level ||
-                context.source != explosion.getDirectSourceEntity()) {
-            if (stack.isEmpty()) AIR_WAR_EFFECT_CONTEXTS.remove();
-            return false;
-        }
-        return true;
+        Deque<AirWarExplosionContext> stack = AIR_WAR_EXPLOSION_CONTEXTS.get();
+        AirWarExplosionContext context = stack.peek();
+        if (context == null && stack.isEmpty()) AIR_WAR_EXPLOSION_CONTEXTS.remove();
+        return context != null && context.matches(level, explosion);
+    }
+
+    /** Exact-call predicate used by the event path and production-flow regression. */
+    static boolean isCurrentAirWarExplosionCall(Object levelIdentity, Entity eventSource,
+            net.minecraft.world.phys.Vec3 center, float radius) {
+        Deque<AirWarExplosionContext> stack = AIR_WAR_EXPLOSION_CONTEXTS.get();
+        AirWarExplosionContext context = stack.peek();
+        if (context == null && stack.isEmpty()) AIR_WAR_EXPLOSION_CONTEXTS.remove();
+        return context != null && context.matchesCall(levelIdentity, eventSource, center, radius);
+    }
+
+    /** Exact-object predicate used by the Explosion.explode wrapper and production-flow regression. */
+    static boolean isCurrentAirWarExplosionInstance(Object explosionIdentity) {
+        Deque<AirWarExplosionContext> stack = AIR_WAR_EXPLOSION_CONTEXTS.get();
+        AirWarExplosionContext context = stack.peek();
+        if (context == null && stack.isEmpty()) AIR_WAR_EXPLOSION_CONTEXTS.remove();
+        return context != null && context.explosionIdentity == explosionIdentity;
     }
 
     public static Actor currentExplosionAuthor(ServerLevel level, Explosion explosion) {
@@ -533,10 +640,48 @@ public final class WariumWorldMutationProtection {
     }
 
     static int activeAirWarEffectContextDepth() {
-        Deque<AirWarEffectContext> stack = AIR_WAR_EFFECT_CONTEXTS.get();
-        int depth = stack.size();
-        if (depth == 0) AIR_WAR_EFFECT_CONTEXTS.remove();
+        Deque<EffectContext> stack = EFFECT_CONTEXTS.get();
+        int depth = 0;
+        for (EffectContext context : stack) if (context.airWarEffect) depth++;
+        if (stack.isEmpty()) EFFECT_CONTEXTS.remove();
         return depth;
+    }
+
+    static int activeAirWarExplosionContextDepth() {
+        Deque<AirWarExplosionContext> stack = AIR_WAR_EXPLOSION_CONTEXTS.get();
+        int depth = stack.size();
+        if (depth == 0) AIR_WAR_EXPLOSION_CONTEXTS.remove();
+        return depth;
+    }
+
+    static int activeAirWarDamageContextDepth() {
+        Deque<AirWarDamageContext> stack = AIR_WAR_DAMAGE_CONTEXTS.get();
+        int depth = stack.size();
+        if (depth == 0) AIR_WAR_DAMAGE_CONTEXTS.remove();
+        return depth;
+    }
+
+    public static boolean isCurrentAirWarEntityEffectContext(Object worldIdentity, Entity source) {
+        Deque<EffectContext> stack = EFFECT_CONTEXTS.get();
+        EffectContext context = stack.peek();
+        if (context == null && stack.isEmpty()) EFFECT_CONTEXTS.remove();
+        return context != null && context.airWarEffect && context.level == worldIdentity &&
+                sourceMatches(context.sourceCandidates, source);
+    }
+
+    static int activeAirWarEntityEffectChecks() {
+        EffectContext context = EFFECT_CONTEXTS.get().peek();
+        return context != null && context.airWarEffect ? context.budget.checks() : -1;
+    }
+
+    static int activeAirWarEntityEffectMaximum() {
+        EffectContext context = EFFECT_CONTEXTS.get().peek();
+        return context != null && context.airWarEffect ? context.budget.maximum() : -1;
+    }
+
+    static boolean reserveActiveAirWarEntityEffectCheck() {
+        EffectContext context = EFFECT_CONTEXTS.get().peek();
+        return context != null && context.airWarEffect && context.budget.reserve();
     }
 
     static int activeFallingBlockContextDepth() {
@@ -599,10 +744,17 @@ public final class WariumWorldMutationProtection {
         if (stack.isEmpty()) EFFECT_CONTEXTS.remove();
     }
 
-    private static void popAirWarEffectContext(Deque<AirWarEffectContext> stack, AirWarEffectContext context) {
+    private static void popAirWarExplosionContext(Deque<AirWarExplosionContext> stack,
+            AirWarExplosionContext context) {
         if (!stack.isEmpty() && stack.peek() == context) stack.pop();
         else stack.remove(context);
-        if (stack.isEmpty()) AIR_WAR_EFFECT_CONTEXTS.remove();
+        if (stack.isEmpty()) AIR_WAR_EXPLOSION_CONTEXTS.remove();
+    }
+
+    private static void popAirWarDamageContext(Deque<AirWarDamageContext> stack, AirWarDamageContext context) {
+        if (!stack.isEmpty() && stack.peek() == context) stack.pop();
+        else stack.remove(context);
+        if (stack.isEmpty()) AIR_WAR_DAMAGE_CONTEXTS.remove();
     }
 
     private static void popOriginContext(Deque<OriginContext> stack, OriginContext context) {
@@ -622,6 +774,13 @@ public final class WariumWorldMutationProtection {
         if (level == null || source == null || source.level() != level || level.getServer() == null ||
                 !level.getServer().isSameThread()) return null;
         return NativeExplosionProtection.confirmedAuthor(level, source);
+    }
+
+    private static boolean sourceMatches(Entity[] candidates, Entity source) {
+        if (source == null) return candidates == null || candidates.length == 0;
+        if (candidates == null) return false;
+        for (Entity candidate : candidates) if (candidate == source) return true;
+        return false;
     }
 
     static final class Scope {
@@ -690,23 +849,53 @@ public final class WariumWorldMutationProtection {
         final Actor author;
         final EntityEffectBudget budget;
         final boolean projectExplosive;
+        final boolean airWarEffect;
+        final Entity[] sourceCandidates;
 
-        EffectContext(ServerLevel level, Actor author, EntityEffectBudget budget, boolean projectExplosive) {
+        EffectContext(ServerLevel level, Actor author, EntityEffectBudget budget, boolean projectExplosive,
+                boolean airWarEffect, Entity[] sourceCandidates) {
             this.level = level;
             this.author = author;
             this.budget = budget;
             this.projectExplosive = projectExplosive;
+            this.airWarEffect = airWarEffect;
+            this.sourceCandidates = sourceCandidates == null ? null : sourceCandidates.clone();
         }
     }
 
-    private static final class AirWarEffectContext {
-        private final ServerLevel level;
-        private final Entity source;
+    private static final class AirWarExplosionContext {
+        private final Object levelIdentity;
+        private final Object explosionIdentity;
+        private final ExplosionCall call;
 
-        private AirWarEffectContext(ServerLevel level, Entity source) {
-            this.level = level;
-            this.source = source;
+        private AirWarExplosionContext(Object levelIdentity, Object explosionIdentity, ExplosionCall call) {
+            this.levelIdentity = levelIdentity;
+            this.explosionIdentity = explosionIdentity;
+            this.call = call;
         }
+
+        static AirWarExplosionContext forCall(Object levelIdentity, Entity source,
+                double x, double y, double z, float radius) {
+            return new AirWarExplosionContext(levelIdentity, null,
+                    new ExplosionCall(source, x, y, z, radius));
+        }
+
+        static AirWarExplosionContext forInstance(Object explosionIdentity) {
+            return new AirWarExplosionContext(null, explosionIdentity, null);
+        }
+
+        boolean matches(ServerLevel level, Explosion explosion) {
+            return explosionIdentity == explosion ||
+                    levelIdentity == level && call != null && call.matches(explosion);
+        }
+
+        boolean matchesCall(Object level, Entity source, net.minecraft.world.phys.Vec3 center, float radius) {
+            return levelIdentity == level && call != null && call.matchesCall(level, source, center, radius);
+        }
+    }
+
+    private static final class AirWarDamageContext {
+        private boolean applied;
     }
 
     static final class FallingBlockConversionContext {
@@ -754,6 +943,10 @@ public final class WariumWorldMutationProtection {
             checks++;
             return true;
         }
+
+        int checks() { return checks; }
+
+        int maximum() { return maximum; }
     }
 
     enum ToxicCloudProvenance { UNMARKED, MILITARY_V1, UNKNOWN_MARKER }
@@ -766,6 +959,12 @@ public final class WariumWorldMutationProtection {
         private boolean matches(Explosion explosion) {
             return explosion != null && matchesExplosionCall(source, x, y, z, radius,
                     explosion.getDirectSourceEntity(), explosion.center(), explosion.radius());
+        }
+
+        private boolean matchesCall(Object level, Entity eventSource, net.minecraft.world.phys.Vec3 center,
+                float eventRadius) {
+            return level != null && matchesExplosionCall(source, x, y, z, radius,
+                    eventSource, center, eventRadius);
         }
     }
 }
