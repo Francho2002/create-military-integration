@@ -41,6 +41,19 @@ public final class WariumWorldMutationProtection {
         runOperation(world, null, false, action);
     }
 
+    /** Result-preserving operation scope for exact native mutation methods with a return value. */
+    public static <T> T runOperationResult(LevelAccessor world, Supplier<T> action) {
+        if (action == null) return null;
+        Deque<Scope> stack = SCOPES.get();
+        Scope scope = operationScope(world instanceof ServerLevel server ? server : null, stack.peek());
+        stack.push(scope);
+        try {
+            return action.get();
+        } finally {
+            popScope(stack, scope);
+        }
+    }
+
     /** Used only where the exact Warium caller passes the projectile that caused the hit. */
     public static void runSourceOperation(LevelAccessor world, Entity source, Runnable action) {
         runOperation(world, source, true, action);
@@ -52,6 +65,12 @@ public final class WariumWorldMutationProtection {
      */
     public static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates, Runnable action) {
         runEntityEffectOperation(world, sourceCandidates, -1, action);
+    }
+
+    /** Bounds one exact native weapon-effect operation while retaining verified source identity when present. */
+    public static void runBoundedEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
+            Runnable action) {
+        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, action);
     }
 
     /** Bounds per-target policy reads for C4's recurring toxic-cloud and bomb-radiation effects. */

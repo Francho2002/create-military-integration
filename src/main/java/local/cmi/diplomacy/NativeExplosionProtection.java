@@ -16,7 +16,12 @@ import net.minecraft.world.phys.Vec3;
 
 /** Restricts the effects of native explosions whose exact source is established by the fixed JARs. */
 public final class NativeExplosionProtection {
-    private static final Set<String> SOURCE_IDS = Set.of("more_missiles:hunter_spear_missile");
+    private static final Set<String> SOURCE_IDS = Set.of(
+            "more_missiles:hunter_spear_missile",
+            "projectexplosive:small_bomb",
+            "projectexplosive:big_bomb",
+            "projectexplosive:icbm",
+            "projectexplosive:icbm_booster");
     private static final int MAX_BLOCKS = 12_000;
     private static final int MAX_TERRITORY_CHUNKS = 256;
     private static final int MAX_ENTITIES = 256;
