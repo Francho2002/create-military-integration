@@ -18,6 +18,7 @@ import net.minecraft.world.phys.Vec3;
 public final class NativeExplosionProtection {
     private static final Set<String> SOURCE_IDS = Set.of(
             "more_missiles:hunter_spear_missile",
+            "create_the_air_wars:fpv_drone",
             "projectexplosive:small_bomb",
             "projectexplosive:big_bomb",
             "projectexplosive:icbm",
@@ -33,8 +34,9 @@ public final class NativeExplosionProtection {
     }
 
     static boolean shouldProcessExplosion(boolean serverThread, boolean sourceInLevel,
-            boolean exactWariumCall, String sourceRegistryId) {
-        return serverThread && sourceInLevel && (exactWariumCall || recognizesSourceId(sourceRegistryId));
+            boolean exactScopedNativeCall, String sourceRegistryId) {
+        return serverThread && sourceInLevel &&
+                (exactScopedNativeCall || recognizesSourceId(sourceRegistryId));
     }
 
     static Actor selectSourceAuthor(net.minecraft.nbt.CompoundTag tag, Actor nativeOwner,
@@ -73,8 +75,9 @@ public final class NativeExplosionProtection {
         Entity source = event.getExplosion().getDirectSourceEntity();
         var explosion = event.getExplosion();
         boolean scopedWarium = WariumWorldMutationProtection.isCurrentWariumExplosion(level, explosion);
+        boolean scopedAirWar = WariumWorldMutationProtection.isCurrentAirWarExplosion(level, explosion);
         if (!shouldProcessExplosion(true, source == null || source.level() == level,
-                scopedWarium, source == null ? null : registryId(source))) return;
+                scopedWarium || scopedAirWar, source == null ? null : registryId(source))) return;
 
         Actor author = scopedWarium
                 ? WariumWorldMutationProtection.currentExplosionAuthor(level, explosion)

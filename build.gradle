@@ -234,10 +234,16 @@ tasks.register('airWarNativeIntegrationRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'local.cmi.core.AirWarNativeIntegrationRegression'
 }
+tasks.register('airWarEffectProtectionRegression', JavaExec) {
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.cmi.diplomacy.AirWarEffectProtectionRegression'
+}
 // Regression entry points run as JavaExec above; this project has no JUnit engine.
 tasks.named('test', Test) { failOnNoDiscoveredTests = false }
 tasks.named('check') { dependsOn 'guidanceModeRegression', 'managedGuidanceNbtRegression', 'geometryIntersectionRegression', 'radarSpearModeRegression', 'radarSpearImpactRegression', 'radarSpearStructuralRegression', 'radarSpearBlastGeometryRegression', 'shotContextRegression', 'shipOwnershipRegression', 'sableOwnershipAdapterRegression', 'ftbDiplomacyRegression', 'ftbDiplomacyIntegrationRegression', 'ftbTerritoryRegression', 'ftbOperationalPolicyRegression', 'radarSpearLockRegression', 'ciwsPolicyRegression', 'mountedBlockReferenceRegression', 'ciwsMotionRegression', 'ciwsCoordinationRegression', 'projectExplosiveCompatibilityRegression', 'projectExplosiveInterceptionRegression', 'projectExplosivePermitRegression', 'operationalCoreRegression', 'betterTargetingIntegrationRegression', 'safetyPerformanceRegression', 'nativeConfigurationRegression', 'nativeControlsIntegrationRegression', 'cbcCompatibilityRegression', 'automaticWeaponIntegrationRegression', 'guidedMunitionsIntegrationRegression', 'wariumStructuralProtectionRegression' }
 tasks.named('check') { dependsOn 'wariumCompatibilityRegression', 'projectExplosiveEffectProtectionRegression' }
 tasks.named('check') { dependsOn 'airWarNativeIntegrationRegression' }
+tasks.named('check') { dependsOn 'airWarEffectProtectionRegression' }
 tasks.register('forbidGameExecution') { doLast { throw new GradleException('Game execution disabled in this development project.') } }
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn 'forbidGameExecution' }

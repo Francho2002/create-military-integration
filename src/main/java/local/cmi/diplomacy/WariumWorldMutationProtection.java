@@ -29,6 +29,8 @@ public final class WariumWorldMutationProtection {
     private static final ThreadLocal<Deque<Scope>> SCOPES = ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<EffectContext>> EFFECT_CONTEXTS =
             ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<Deque<AirWarEffectContext>> AIR_WAR_EFFECT_CONTEXTS =
+            ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<OriginContext>> ORIGIN_CONTEXTS =
             ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<FallingBlockConversionContext>> FALLING_BLOCK_CONTEXTS =
@@ -139,6 +141,28 @@ public final class WariumWorldMutationProtection {
     public static void runBoundedEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
             Runnable action) {
         runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, false, action);
+    }
+
+    /** Bounds a verified Air War effect operation and marks only its synchronous explosion event. */
+    public static void runAirWarEffectOperation(LevelAccessor world, Entity source, Runnable action) {
+        if (action == null) return;
+        ServerLevel level = world instanceof ServerLevel server ? server : null;
+        Deque<AirWarEffectContext> stack = AIR_WAR_EFFECT_CONTEXTS.get();
+        AirWarEffectContext context = new AirWarEffectContext(level, source);
+        stack.push(context);
+        try {
+            runBoundedEntityEffectOperation(world, source == null ? null : new Entity[] {source}, action);
+        } finally {
+            popAirWarEffectContext(stack, context);
+        }
+    }
+
+    /** Applies the current CMI entity-protection policy to one exact Air War damage target. */
+    public static boolean allowAirWarEntityEffect(LevelAccessor world, Entity source, Entity target) {
+        if (target == null) return false;
+        boolean[] allowed = {false};
+        runAirWarEffectOperation(world, source, () -> allowed[0] = allowEntityEffect(target));
+        return allowed[0];
     }
 
     /** Bounded context for exact Project: Explosive effect routes; unlike shared Warium calls it fails closed unscoped. */
@@ -431,6 +455,20 @@ public final class WariumWorldMutationProtection {
                 scope.explosionCall.matches(explosion);
     }
 
+    /** True only while the explosion is synchronously inside an audited Air War effect method. */
+    public static boolean isCurrentAirWarExplosion(ServerLevel level, Explosion explosion) {
+        if (level == null || explosion == null || level.getServer() == null ||
+                !level.getServer().isSameThread()) return false;
+        Deque<AirWarEffectContext> stack = AIR_WAR_EFFECT_CONTEXTS.get();
+        AirWarEffectContext context = stack.peek();
+        if (context == null || context.level != level ||
+                context.source != explosion.getDirectSourceEntity()) {
+            if (stack.isEmpty()) AIR_WAR_EFFECT_CONTEXTS.remove();
+            return false;
+        }
+        return true;
+    }
+
     public static Actor currentExplosionAuthor(ServerLevel level, Explosion explosion) {
         Scope scope = isCurrentWariumExplosion(level, explosion) ? current(level) : null;
         return scope == null ? null : scope.author;
@@ -494,6 +532,13 @@ public final class WariumWorldMutationProtection {
         return depth;
     }
 
+    static int activeAirWarEffectContextDepth() {
+        Deque<AirWarEffectContext> stack = AIR_WAR_EFFECT_CONTEXTS.get();
+        int depth = stack.size();
+        if (depth == 0) AIR_WAR_EFFECT_CONTEXTS.remove();
+        return depth;
+    }
+
     static int activeFallingBlockContextDepth() {
         Deque<FallingBlockConversionContext> stack = FALLING_BLOCK_CONTEXTS.get();
         int depth = stack.size();
@@ -552,6 +597,12 @@ public final class WariumWorldMutationProtection {
         if (!stack.isEmpty() && stack.peek() == context) stack.pop();
         else stack.remove(context);
         if (stack.isEmpty()) EFFECT_CONTEXTS.remove();
+    }
+
+    private static void popAirWarEffectContext(Deque<AirWarEffectContext> stack, AirWarEffectContext context) {
+        if (!stack.isEmpty() && stack.peek() == context) stack.pop();
+        else stack.remove(context);
+        if (stack.isEmpty()) AIR_WAR_EFFECT_CONTEXTS.remove();
     }
 
     private static void popOriginContext(Deque<OriginContext> stack, OriginContext context) {
@@ -645,6 +696,16 @@ public final class WariumWorldMutationProtection {
             this.author = author;
             this.budget = budget;
             this.projectExplosive = projectExplosive;
+        }
+    }
+
+    private static final class AirWarEffectContext {
+        private final ServerLevel level;
+        private final Entity source;
+
+        private AirWarEffectContext(ServerLevel level, Entity source) {
+            this.level = level;
+            this.source = source;
         }
     }
 
