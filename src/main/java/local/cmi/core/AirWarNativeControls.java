@@ -48,6 +48,8 @@ public final class AirWarNativeControls {
     private static final ThreadLocal<UseOnToken> ACTIVE_USE = new ThreadLocal<>();
     private static final ThreadLocal<PlacementScope> ACTIVE_PLACEMENT = new ThreadLocal<>();
     private static final ThreadLocal<ServerPlayer> PACKET_PLAYER = new ThreadLocal<>();
+    private static final ThreadLocal<AddPermit> ADD_ROLLBACK = new ThreadLocal<>();
+    private static final ThreadLocal<PowerScope> ACTIVE_POWER = new ThreadLocal<>();
 
     public enum ControllerAction { START, STOP, REMOVE }
 
@@ -113,15 +115,49 @@ public final class AirWarNativeControls {
     }
 
     public record AddPermit(BlockEntity controller, BlockEntity engine, Endpoint endpoint,
-                            UUID owner, boolean placement) {}
+                            UUID owner, boolean placement, boolean alreadyLinked) {}
+    public record AddRollbackToken(AddPermit previous) {}
 
     private record NativeSelection(boolean valid, List<BlockPos> positions) {}
     private record LinkIdentity(ResourceLocation dimension, BlockPos position, UUID engineId,
                                 UUID owner, UUID controllerId) {}
     private record LinkRead(boolean valid, Map<BlockPos, LinkIdentity> links) {}
-    private record PlacementScope(UseOnToken use, BlockPos targetPosition, BlockEntity previousComponent) {}
+    private static final class PlacementScope {
+        private final UseOnToken use;
+        private final BlockPos targetPosition;
+        private final BlockEntity previousComponent;
+        private final net.minecraft.world.level.block.Block expectedBlock;
+        private net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent event;
+
+        private PlacementScope(UseOnToken use, BlockPos targetPosition, BlockEntity previousComponent,
+                               net.minecraft.world.level.block.Block expectedBlock) {
+            this.use = use;
+            this.targetPosition = targetPosition.immutable();
+            this.previousComponent = previousComponent;
+            this.expectedBlock = expectedBlock;
+        }
+
+        private UseOnToken use() { return use; }
+        private BlockPos targetPosition() { return targetPosition; }
+        private BlockEntity previousComponent() { return previousComponent; }
+    }
     private record ControllerSession(ResourceLocation dimension, BlockPos position, UUID componentId,
-                                     UUID owner, long openedAtTick) {}
+                                     UUID owner, long lastActivityTick) {}
+    private record AuthorizedEndpoint(LinkIdentity link, BlockEntity component) {}
+    private record PowerScope(BlockEntity controller, ServerLevel level,
+                              Map<BlockPos, AuthorizedEndpoint> endpoints, boolean clientPass) {}
+
+    public static final class PowerToken {
+        private final PowerScope previous;
+        private final boolean allowed;
+
+        private PowerToken(PowerScope previous, boolean allowed) {
+            this.previous = previous;
+            this.allowed = allowed;
+        }
+
+        public boolean allowed() { return allowed; }
+    }
 
     private static final class SelectionSession {
         final InteractionHand hand;
@@ -181,6 +217,16 @@ public final class AirWarNativeControls {
     /** Called only after the native placement committed and CMI captured its authenticated placer. */
     public static boolean initializePlacedIdentity(BlockEntity component, UUID placer) {
         return isAirWarComponent(component) && ensureComponentIdentity(component, placer) != null;
+    }
+
+    /** Retains the actual NeoForge event until the original item placement call has fully returned. */
+    public static void observePlacementEvent(net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent event) {
+        PlacementScope scope = ACTIVE_PLACEMENT.get();
+        if (scope == null || event == null || scope.use() == null ||
+                event.getLevel() != scope.use().level || !event.getPos().equals(scope.targetPosition()) ||
+                event.getEntity() != scope.use().player || event.getPlacedBlock().getBlock() != scope.expectedBlock)
+            return;
+        scope.event = event;
     }
 
     /** Exact component, owner, dimension, range, and current instance are checked by the shared service. */
@@ -438,7 +484,7 @@ public final class AirWarNativeControls {
         BlockPos target = state.canSurvive(level, clicked) ? clicked :
                 clicked.relative(context.getClickedFace()).immutable();
         if (!level.hasChunkAt(target)) return new PlacementToken(use, previous, null, true);
-        PlacementScope scope = new PlacementScope(use, target, level.getBlockEntity(target));
+        PlacementScope scope = new PlacementScope(use, target, level.getBlockEntity(target), state.getBlock());
         ACTIVE_PLACEMENT.set(scope);
         return new PlacementToken(use, previous, scope, true);
     }
@@ -449,20 +495,34 @@ public final class AirWarNativeControls {
         try {
             if (token.scope == null || context == null || state == null ||
                     !(context.getLevel() instanceof ServerLevel level) || token.use == null) return;
+            var placeEvent = token.scope.event;
+            boolean accepted = AirWarNativeControlsPolicy.placementEventAccepted(placed, placeEvent != null,
+                    placeEvent != null && placeEvent.isCanceled(),
+                    placeEvent != null && placeEvent.getLevel() == level && placeEvent.getEntity() == token.use.player,
+                    placeEvent != null && placeEvent.getPos().equals(token.scope.targetPosition()),
+                    placeEvent != null && placeEvent.getPlacedBlock().getBlock() == token.scope.expectedBlock);
             BlockEntity controller = currentDataLinkAt(level, token.scope.targetPosition());
+            if (!accepted) {
+                if (controller != null && controller != token.scope.previousComponent() &&
+                        controller.getBlockPos().equals(token.scope.targetPosition())) clearNativeLinks(controller);
+                return;
+            }
             if (controller == null || token.use.player == null || !authenticated(level, token.use.player) ||
                     !AirWarNativeControlsPolicy.placementTargetMatches(placed,
                             controller.getBlockPos().equals(token.scope.targetPosition()),
                             controller == token.scope.previousComponent())) return;
-            NativeConfigurationService.capturePlacedLandComponent(level, token.use.player, controller.getBlockPos(),
-                    controller.getBlockState().getBlock(), controller, true);
+            if (!NativeConfigurationService.capturePlacedLandComponent(level, token.use.player, controller.getBlockPos(),
+                    controller.getBlockState().getBlock(), controller, true)) {
+                clearNativeLinks(controller);
+                return;
+            }
             UUID owner = currentOwner(level, controller);
             UUID controllerId = ensureComponentIdentity(controller, owner);
             if (owner == null || controllerId == null) {
                 clearNativeLinks(controller);
                 return;
             }
-            if (!token.use.selected.isEmpty() &&
+            if (token.use.selected.isEmpty() ||
                     !writeSelectedPlacementLinks(controller, token.use.selected, owner, controllerId))
                 clearNativeLinks(controller);
         } finally {
@@ -480,8 +540,19 @@ public final class AirWarNativeControls {
     public static AddPermit beforeAddEngine(BlockEntity controller, BlockPos enginePos) {
         if (controller == null || enginePos == null || !isDataLinkController(controller) ||
                 !(controller.getLevel() instanceof ServerLevel level) || !serverThread(level) ||
-                level.getBlockEntity(controller.getBlockPos()) != controller || !level.hasChunkAt(enginePos)) return null;
+                level.getBlockEntity(controller.getBlockPos()) != controller || !level.hasChunkAt(enginePos) ||
+                !(controller instanceof AirWarRocketDataLinkAccess access)) return null;
+        List<BlockPos> linked = List.copyOf(access.cmi$linkedEngines());
+        if (linked.size() > AirWarNativeControlsPolicy.MAX_LINKED_ENGINES ||
+                new HashSet<>(linked).size() != linked.size()) return null;
+        boolean alreadyLinked = linked.contains(enginePos);
         PlacementScope placement = ACTIVE_PLACEMENT.get();
+        LinkRead existingRecords = readLinkRecords(controller);
+        boolean otherPositionsRecordable = placement != null || existingRecords.valid() && linked.stream()
+                .filter(position -> !position.equals(enginePos))
+                .allMatch(existingRecords.links()::containsKey);
+        if (!AirWarNativeControlsPolicy.canAddLinkedEngine(linked.size(), alreadyLinked,
+                otherPositionsRecordable)) return null;
         UseOnToken use = placement == null ? ACTIVE_USE.get() : placement.use();
         if (use == null || !use.allowed || use.player == null || use.level != level ||
                 !authenticated(level, use.player)) return null;
@@ -496,20 +567,45 @@ public final class AirWarNativeControls {
                     controller.getBlockPos().equals(placement.targetPosition()),
                     controller == placement.previousComponent())) return null;
             if (currentOwner(level, controller) != null && !use.player.getUUID().equals(currentOwner(level, controller))) return null;
-            return new AddPermit(controller, engine, endpoint, use.player.getUUID(), true);
+            return new AddPermit(controller, engine, endpoint, use.player.getUUID(), true, alreadyLinked);
         }
 
         if (use.mode != UseMode.LINK_EXISTING || controller != use.controller ||
                 !controller.getBlockPos().equals(use.clickedPosition) ||
                 !use.player.getUUID().equals(currentOwner(level, controller)) ||
-                !use.controllerId.equals(componentIdentity(controller))) return null;
-        return new AddPermit(controller, engine, endpoint, use.player.getUUID(), false);
+                componentIdentity(controller) == null || !use.controllerId.equals(componentIdentity(controller))) return null;
+        return new AddPermit(controller, engine, endpoint, use.player.getUUID(), false, alreadyLinked);
     }
 
-    public static void afterAddEngine(AddPermit permit) {
-        if (permit == null || permit.placement() || !(permit.controller() instanceof AirWarRocketDataLinkAccess access)) return;
-        if (access.cmi$linkedEngines().contains(permit.endpoint().position()))
-            recordLink(permit.controller(), permit.endpoint(), permit.owner());
+    public static boolean afterAddEngine(AddPermit permit) {
+        if (permit == null) return false;
+        if (permit.placement()) return true;
+        if (!(permit.controller() instanceof AirWarRocketDataLinkAccess access) ||
+                !(permit.controller().getLevel() instanceof ServerLevel level) ||
+                !access.cmi$linkedEngines().contains(permit.endpoint().position()) ||
+                access.cmi$linkedEngines().size() > AirWarNativeControlsPolicy.MAX_LINKED_ENGINES ||
+                level.getBlockEntity(permit.endpoint().position()) != permit.engine() ||
+                !permit.owner().equals(currentOwner(level, permit.controller()))) return false;
+        return recordLink(permit.controller(), permit.endpoint(), permit.owner());
+    }
+
+    public static AddRollbackToken beginAddRollback(AddPermit permit) {
+        AddPermit previous = ADD_ROLLBACK.get();
+        if (permit == null || permit.placement() || permit.alreadyLinked()) ADD_ROLLBACK.remove();
+        else ADD_ROLLBACK.set(permit);
+        return new AddRollbackToken(previous);
+    }
+
+    public static void endAddRollback(AddRollbackToken token) {
+        if (token == null || token.previous() == null) ADD_ROLLBACK.remove();
+        else ADD_ROLLBACK.set(token.previous());
+    }
+
+    public static boolean authorizeRollbackRemoval(BlockEntity controller, BlockPos position) {
+        AddPermit permit = ADD_ROLLBACK.get();
+        return permit != null && !permit.alreadyLinked() && permit.controller() == controller &&
+                permit.endpoint().position().equals(position) &&
+                controller instanceof AirWarRocketDataLinkAccess access && access.cmi$linkedEngines().contains(position);
     }
 
     public static boolean allowControllerAction(BlockEntity controller, ControllerAction action,
@@ -518,18 +614,82 @@ public final class AirWarNativeControls {
         if (player == null || action == null || !isDataLinkController(controller) ||
                 !(controller.getLevel() instanceof ServerLevel level) || !validControllerSession(player, controller)) return false;
         if (action == ControllerAction.REMOVE)
-            return targetPosition != null && controller instanceof AirWarRocketDataLinkAccess access &&
-                    access.cmi$linkedEngines().contains(targetPosition);
-        return linksCurrent(controller);
+            return AirWarNativeControlsPolicy.mayRemoveNativeLink(true, targetPosition != null &&
+                    controller instanceof AirWarRocketDataLinkAccess access && access.cmi$linkedEngines().contains(targetPosition));
+        boolean start = action == ControllerAction.START;
+        if (action != ControllerAction.START && action != ControllerAction.STOP) return false;
+        boolean allLinksCurrent = start && linksCurrent(controller);
+        return AirWarNativeControlsPolicy.manualControllerActionAllowed(true, start, allLinksCurrent);
     }
 
-    public static boolean allowRedstonePower(BlockEntity controller) {
-        if (controller == null || controller.getLevel() == null) return false;
-        if (controller.getLevel().isClientSide) return true;
-        if (!(controller.getLevel() instanceof ServerLevel level)) return false;
-        if (!serverThread(level) || !isDataLinkController(controller) ||
-                level.getBlockEntity(controller.getBlockPos()) != controller || !isCurrentLandComponent(level, controller)) return false;
-        return componentIdentity(controller) != null && linksCurrent(controller);
+    /** Installs a synchronous endpoint filter while preserving the Air War power-update algorithm. */
+    public static PowerToken beginRedstonePower(BlockEntity controller, int power) {
+        PowerScope previous = ACTIVE_POWER.get();
+        if (controller != null && controller.getLevel() != null && controller.getLevel().isClientSide) {
+            ACTIVE_POWER.set(new PowerScope(controller, null, Map.of(), true));
+            return new PowerToken(previous, true);
+        }
+        if (power < 0 || controller == null || !(controller.getLevel() instanceof ServerLevel level) ||
+                !serverThread(level) || !isCurrentController(controller, level)) return new PowerToken(previous, false);
+        boolean partialShutdown = !AirWarNativeControlsPolicy.powerUpdateRequiresCompleteLinks(power);
+        Map<BlockPos, AuthorizedEndpoint> endpoints = linkedEndpointSnapshot(controller, partialShutdown);
+        if (endpoints == null || (!partialShutdown && endpoints.isEmpty())) return new PowerToken(previous, false);
+        ACTIVE_POWER.set(new PowerScope(controller, level, endpoints, false));
+        return new PowerToken(previous, true);
+    }
+
+    public static void endRedstonePower(PowerToken token) {
+        if (token == null || token.previous == null) ACTIVE_POWER.remove();
+        else ACTIVE_POWER.set(token.previous);
+    }
+
+    public static boolean allowControllerEndpoint(BlockEntity controller, BlockPos position,
+                                                  BlockEntity endpoint, ControllerAction action) {
+        if (controller == null || position == null || endpoint == null || action == null) return false;
+        if (controller.getLevel() != null && controller.getLevel().isClientSide) return true;
+        return (action == ControllerAction.START || action == ControllerAction.STOP) &&
+                isAuthorizedLinkedEndpoint(controller, position, endpoint);
+    }
+
+    /** Called before Air War's getBlockEntity invocation so an absent chunk is never requested. */
+    public static boolean mayResolveControllerEndpoint(BlockEntity controller, BlockPos position,
+                                                       ControllerAction action) {
+        if (controller == null || position == null || action == null) return false;
+        if (controller.getLevel() != null && controller.getLevel().isClientSide) return true;
+        if (action != ControllerAction.START && action != ControllerAction.STOP ||
+                !(controller.getLevel() instanceof ServerLevel level)) return false;
+        return AirWarNativeControlsPolicy.mayResolveLinkedEndpoint(level.hasChunkAt(position),
+                currentLinkRecord(controller, position) != null);
+    }
+
+    /** Redstone is already scoped to current endpoints; this precheck blocks unloaded coordinates before lookup. */
+    public static boolean mayResolveRedstoneEndpoint(BlockEntity controller, BlockPos position) {
+        PowerScope scope = ACTIVE_POWER.get();
+        if (scope == null || scope.controller() != controller) return false;
+        if (scope.clientPass()) return true;
+        AuthorizedEndpoint endpoint = scope.endpoints().get(position);
+        return endpoint != null && scope.level().hasChunkAt(position) &&
+                AirWarNativeControlsPolicy.mayResolveLinkedEndpoint(true, endpoint.link() != null);
+    }
+
+    public static boolean allowRedstoneEndpoint(BlockEntity controller, BlockPos position, BlockEntity endpoint) {
+        PowerScope scope = ACTIVE_POWER.get();
+        if (scope == null || scope.controller() != controller) return false;
+        if (scope.clientPass()) return true;
+        AuthorizedEndpoint authorized = scope.endpoints().get(position);
+        return authorized != null && authorized.component() == endpoint &&
+                isAuthorizedLinkedEndpoint(controller, position, endpoint);
+    }
+
+    public static boolean allowRedstoneBlockState(BlockEntity controller, BlockPos position, Level level) {
+        PowerScope scope = ACTIVE_POWER.get();
+        if (scope == null || scope.controller() != controller) return false;
+        if (scope.clientPass()) return true;
+        if (scope.level() != level) return false;
+        AuthorizedEndpoint authorized = scope.endpoints().get(position);
+        return authorized != null && level.hasChunkAt(position) &&
+                level.getBlockEntity(position) == authorized.component() &&
+                isAuthorizedLinkedEndpoint(controller, position, authorized.component());
     }
 
     public static boolean openController(ServerLevel level, ServerPlayer player, BlockPos position) {
@@ -610,6 +770,8 @@ public final class AirWarNativeControls {
         ACTIVE_USE.remove();
         ACTIVE_PLACEMENT.remove();
         PACKET_PLAYER.remove();
+        ADD_ROLLBACK.remove();
+        ACTIVE_POWER.remove();
     }
 
     private static boolean validControllerSession(ServerPlayer player, BlockEntity controller) {
@@ -617,13 +779,19 @@ public final class AirWarNativeControls {
                 !authenticated(level, player) || !isDataLinkController(controller) ||
                 level.getBlockEntity(controller.getBlockPos()) != controller) return false;
         ControllerSession session = CONTROLLERS.get(player.getUUID());
-        if (session == null || !session.dimension().equals(level.dimension().location()) ||
-                !session.position().equals(controller.getBlockPos()) ||
-                serverTick(level) < session.openedAtTick() ||
-                serverTick(level) - session.openedAtTick() > AirWarNativeControlsPolicy.CONTROLLER_SESSION_TTL_TICKS ||
-                !session.componentId().equals(componentIdentity(controller)) ||
-                !session.owner().equals(player.getUUID()) || !session.owner().equals(currentOwner(level, controller))) return false;
-        return canConfigureComponent(level, player, controller);
+        long now = serverTick(level);
+        UUID currentId = componentIdentity(controller);
+        UUID currentOwner = currentOwner(level, controller);
+        if (!AirWarNativeControlsPolicy.controllerSessionMatches(session != null,
+                session != null && session.dimension().equals(level.dimension().location()),
+                session != null && session.position().equals(controller.getBlockPos()),
+                session != null && session.componentId().equals(currentId),
+                session != null && session.owner().equals(player.getUUID()) && session.owner().equals(currentOwner),
+                now, session == null ? -1 : session.lastActivityTick()) ||
+                !canConfigureComponent(level, player, controller)) return false;
+        CONTROLLERS.put(player.getUUID(), new ControllerSession(level.dimension().location(),
+                controller.getBlockPos(), currentId, currentOwner, now));
+        return true;
     }
 
     private static boolean writeSelectedPlacementLinks(BlockEntity controller, Map<BlockPos, Endpoint> selected,
@@ -637,7 +805,7 @@ public final class AirWarNativeControls {
             BlockEntity engine = level.hasChunkAt(pos) ? level.getBlockEntity(pos) : null;
             if (endpoint == null || !endpointCurrent(level, endpoint, engine, owner) ||
                     !AirWarNativeControlsPolicy.linkIdentityMatches(true, true, true, true, owner,
-                            endpoint.owner(), endpoint.componentId(), componentIdentity(engine),
+                            owner, endpoint.owner(), endpoint.componentId(), componentIdentity(engine),
                             endpoint.dimension(), level.dimension().location(), controllerId, componentIdentity(controller))) return false;
             entries.put(pos.immutable(), new LinkIdentity(level.dimension().location(), pos.immutable(),
                     endpoint.componentId(), owner, controllerId));
@@ -667,30 +835,81 @@ public final class AirWarNativeControls {
     }
 
     private static boolean linksCurrent(BlockEntity controller) {
+        Map<BlockPos, AuthorizedEndpoint> endpoints = linkedEndpointSnapshot(controller, false);
+        return endpoints != null && !endpoints.isEmpty();
+    }
+
+    private static boolean isCurrentController(BlockEntity controller, ServerLevel level) {
+        return controller instanceof AirWarRocketDataLinkAccess && isDataLinkController(controller) &&
+                controller.getLevel() == level && !controller.isRemoved() && serverThread(level) &&
+                isCurrentLandComponent(level, controller) && level.hasChunkAt(controller.getBlockPos()) &&
+                level.getBlockEntity(controller.getBlockPos()) == controller && currentOwner(level, controller) != null &&
+                componentIdentity(controller) != null;
+    }
+
+    /** Strict mode requires every native coordinate to have current CMI identity; partial mode returns only safe endpoints. */
+    private static Map<BlockPos, AuthorizedEndpoint> linkedEndpointSnapshot(BlockEntity controller, boolean partial) {
         if (!(controller instanceof AirWarRocketDataLinkAccess access) ||
-                !(controller.getLevel() instanceof ServerLevel level) || !serverThread(level) ||
-                !isCurrentLandComponent(level, controller) || level.getBlockEntity(controller.getBlockPos()) != controller) return false;
+                !(controller.getLevel() instanceof ServerLevel level) || !isCurrentController(controller, level)) return null;
         List<BlockPos> nativePositions = List.copyOf(access.cmi$linkedEngines());
-        if (nativePositions.isEmpty() || nativePositions.size() > AirWarNativeControlsPolicy.MAX_LINKED_ENGINES ||
-                new HashSet<>(nativePositions).size() != nativePositions.size()) return false;
+        if (nativePositions.size() > AirWarNativeControlsPolicy.MAX_LINKED_ENGINES ||
+                new HashSet<>(nativePositions).size() != nativePositions.size()) return null;
+        LinkRead records = readLinkRecords(controller);
+        if (!records.valid() || (!partial && records.links().size() != nativePositions.size())) return null;
+        Map<BlockPos, AuthorizedEndpoint> authorized = new LinkedHashMap<>();
+        for (BlockPos position : nativePositions) {
+            LinkIdentity link = records.links().get(position);
+            if (link == null || !level.hasChunkAt(position)) {
+                if (!partial) return null;
+                continue;
+            }
+            BlockEntity engine = level.getBlockEntity(position);
+            if (!isAuthorizedLinkIdentity(controller, position, engine, link)) {
+                if (!partial) return null;
+                continue;
+            }
+            authorized.put(position.immutable(), new AuthorizedEndpoint(link, engine));
+        }
+        if (!partial && authorized.size() != nativePositions.size()) return null;
+        return Map.copyOf(authorized);
+    }
+
+    private static boolean isAuthorizedLinkedEndpoint(BlockEntity controller, BlockPos position, BlockEntity engine) {
+        LinkIdentity link = currentLinkRecord(controller, position);
+        return link != null && isAuthorizedLinkIdentity(controller, position, engine, link);
+    }
+
+    private static LinkIdentity currentLinkRecord(BlockEntity controller, BlockPos position) {
+        if (!(controller instanceof AirWarRocketDataLinkAccess access) || position == null ||
+                !(controller.getLevel() instanceof ServerLevel level) || !isCurrentController(controller, level) ||
+                !access.cmi$linkedEngines().contains(position)) return null;
+        LinkRead records = readLinkRecords(controller);
+        LinkIdentity link = records.valid() ? records.links().get(position) : null;
         UUID owner = currentOwner(level, controller);
         UUID controllerId = componentIdentity(controller);
-        if (owner == null || controllerId == null) return false;
-        LinkRead read = readLinkRecords(controller);
-        if (!read.valid() || read.links().size() != nativePositions.size()) return false;
-        for (BlockPos pos : nativePositions) {
-            LinkIdentity link = read.links().get(pos);
-            if (link == null || !level.hasChunkAt(pos)) return false;
-            BlockEntity engine = level.getBlockEntity(pos);
-            UUID engineOwner = currentOwner(level, engine);
-            boolean valid = AirWarNativeControlsPolicy.linkIdentityMatches(true, engine != null && !engine.isRemoved(),
-                    isRocketEngine(engine), engineOwner != null, owner, engineOwner,
-                    link.engineId(), componentIdentity(engine), link.dimension(), level.dimension().location(),
-                    link.controllerId(), controllerId);
-            if (!valid || !link.position().equals(pos) || !isRocketEngine(engine) ||
-                    !componentDimensionMatches(engine, level.dimension().location())) return false;
-        }
-        return true;
+        if (link == null || owner == null || controllerId == null || !link.owner().equals(owner) ||
+                !link.controllerId().equals(controllerId) || !link.dimension().equals(level.dimension().location()) ||
+                !link.position().equals(position)) return null;
+        return link;
+    }
+
+    private static boolean isAuthorizedLinkIdentity(BlockEntity controller, BlockPos position,
+                                                    BlockEntity engine, LinkIdentity link) {
+        if (controller == null || position == null || engine == null || link == null ||
+                !(controller.getLevel() instanceof ServerLevel level) || !isCurrentController(controller, level) ||
+                !level.hasChunkAt(position) || level.getBlockEntity(position) != engine ||
+                !currentComponent(level, engine) || !isRocketEngine(engine) || !componentDimensionMatches(engine,
+                        level.dimension().location()) || !link.position().equals(position)) return false;
+        UUID controllerOwner = currentOwner(level, controller);
+        UUID engineOwner = currentOwner(level, engine);
+        boolean ownerAndIdentityContract = AirWarNativeControlsPolicy.linkIdentityMatches(true, !engine.isRemoved(), true,
+                engineOwner != null, link.owner(), controllerOwner, engineOwner,
+                link.engineId(), componentIdentity(engine), link.dimension(), level.dimension().location(),
+                link.controllerId(), componentIdentity(controller));
+        return AirWarNativeControlsPolicy.currentEndpointMayAct(
+                controller instanceof AirWarRocketDataLinkAccess access && access.cmi$linkedEngines().contains(position),
+                ownerAndIdentityContract && engine.getBlockPos().equals(position) && currentComponent(level, engine),
+                link.owner() != null && link.owner().equals(controllerOwner) && link.owner().equals(engineOwner));
     }
 
     private static LinkRead readLinkRecords(BlockEntity controller) {
@@ -759,6 +978,14 @@ public final class AirWarNativeControls {
     }
 
     public static void afterRemoveEngine(BlockEntity controller, BlockPos target) {
+        if (controller instanceof AirWarRocketDataLinkAccess access && access.cmi$linkedEngines().isEmpty()) {
+            CompoundTag data = controller.getPersistentData();
+            if (data.contains(LINK_RECORDS)) {
+                data.remove(LINK_RECORDS);
+                controller.setChanged();
+            }
+            return;
+        }
         removeLinkRecord(controller, target);
     }
 

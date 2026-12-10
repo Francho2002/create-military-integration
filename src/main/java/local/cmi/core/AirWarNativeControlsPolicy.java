@@ -14,7 +14,8 @@ public final class AirWarNativeControlsPolicy {
     public static final int MAX_AA_FILTER_ENTRY_LENGTH = 256;
     public static final int MAX_AA_FILTER_TOTAL_LENGTH = 4096;
     public static final long SELECTION_TTL_TICKS = 6000L;
-    public static final long CONTROLLER_SESSION_TTL_TICKS = 200L;
+    /** Five minutes idle, renewed by each currently authorized server operation; never a persistent grant. */
+    public static final long CONTROLLER_SESSION_TTL_TICKS = 6000L;
 
     private static final Set<String> LAND_COMPONENTS = Set.of(
             "create_the_air_wars:anti_aircraft_launcher",
@@ -62,16 +63,72 @@ public final class AirWarNativeControlsPolicy {
                 now - createdAt <= SELECTION_TTL_TICKS;
     }
 
+    /** Controller sessions are bounded and are renewed only after a current, authorized operation. */
+    public static boolean controllerSessionMatches(boolean present, boolean sameDimension, boolean samePosition,
+                                                    boolean sameComponent, boolean sameOwner, long now,
+                                                    long lastActivityTick) {
+        return present && sameDimension && samePosition && sameComponent && sameOwner &&
+                now >= lastActivityTick && now - lastActivityTick <= CONTROLLER_SESSION_TTL_TICKS;
+    }
+
+    /** A duplicate native coordinate may be refreshed, but a new one must fit and be recordable first. */
+    public static boolean canAddLinkedEngine(int existingCount, boolean alreadyLinked, boolean identityRecordable) {
+        return existingCount >= 0 && existingCount <= MAX_LINKED_ENGINES && identityRecordable &&
+                (alreadyLinked || existingCount < MAX_LINKED_ENGINES);
+    }
+
+    public static boolean manualControllerActionAllowed(boolean authorizedOwnerSession, boolean starting,
+                                                        boolean allLinksCurrent) {
+        return authorizedOwnerSession && (!starting || allLinksCurrent);
+    }
+
+    public static boolean mayRemoveNativeLink(boolean authorizedOwnerSession, boolean listedByController) {
+        return authorizedOwnerSession && listedByController;
+    }
+
+    public static boolean powerUpdateRequiresCompleteLinks(int power) {
+        return power != 0;
+    }
+
+    public static boolean currentEndpointMayAct(boolean listedByNativeController, boolean currentIdentity,
+                                                boolean ownerContractMatches) {
+        return listedByNativeController && currentIdentity && ownerContractMatches;
+    }
+
+    /** Avoid even querying a target coordinate until its chunk is already loaded and its link record is current. */
+    public static boolean mayResolveLinkedEndpoint(boolean chunkAlreadyLoaded, boolean linkRecordCurrent) {
+        return chunkAlreadyLoaded && linkRecordCurrent;
+    }
+
+    public static boolean placementEventAccepted(boolean itemReportedSuccess, boolean eventObserved,
+                                                 boolean eventCancelled, boolean exactPlayer,
+                                                 boolean exactPosition, boolean exactBlock) {
+        return itemReportedSuccess && eventObserved && !eventCancelled && exactPlayer && exactPosition && exactBlock;
+    }
+
     /** The controller's native coordinate list is not authority without matching identities at both ends. */
+    public static boolean linkIdentityMatches(boolean nativeLinked, boolean loaded, boolean exactEngineType,
+                                              boolean engineOwnerConfirmed, UUID expectedLinkOwner,
+                                              UUID controllerOwner, UUID engineOwner,
+                                              UUID expectedEngineId, UUID currentEngineId,
+                                              ResourceLocation expectedDimension, ResourceLocation currentDimension,
+                                              UUID expectedControllerId, UUID currentControllerId) {
+        return nativeLinked && loaded && exactEngineType && engineOwnerConfirmed && expectedLinkOwner != null &&
+                expectedLinkOwner.equals(controllerOwner) && expectedLinkOwner.equals(engineOwner) &&
+                expectedEngineId != null && expectedEngineId.equals(currentEngineId) &&
+                expectedDimension != null && expectedDimension.equals(currentDimension) &&
+                expectedControllerId != null && expectedControllerId.equals(currentControllerId);
+    }
+
+    /** Compatibility overload for callers that have no separately persisted owner field. */
     public static boolean linkIdentityMatches(boolean nativeLinked, boolean loaded, boolean exactEngineType,
                                               boolean engineOwnerConfirmed, UUID controllerOwner,
                                               UUID engineOwner, UUID expectedEngineId, UUID currentEngineId,
                                               ResourceLocation expectedDimension, ResourceLocation currentDimension,
                                               UUID expectedControllerId, UUID currentControllerId) {
-        return nativeLinked && loaded && exactEngineType && engineOwnerConfirmed && controllerOwner != null &&
-                controllerOwner.equals(engineOwner) && expectedEngineId != null && expectedEngineId.equals(currentEngineId) &&
-                expectedDimension != null && expectedDimension.equals(currentDimension) &&
-                expectedControllerId != null && expectedControllerId.equals(currentControllerId);
+        return linkIdentityMatches(nativeLinked, loaded, exactEngineType, engineOwnerConfirmed, controllerOwner,
+                controllerOwner, engineOwner, expectedEngineId, currentEngineId, expectedDimension,
+                currentDimension, expectedControllerId, currentControllerId);
     }
 
     /** This gate is used after the native filter, immediately before Air War's launch call. */

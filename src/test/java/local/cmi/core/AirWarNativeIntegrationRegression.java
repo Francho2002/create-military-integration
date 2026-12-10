@@ -24,6 +24,7 @@ public final class AirWarNativeIntegrationRegression {
         placementAndIdentity();
         antiAircraftPolicy();
         linkLifecyclePolicy();
+        nativeControlConsistency();
         optionalIntegrationStructure();
         System.out.println("Air War native integration regression passed: " + assertions + " assertions");
     }
@@ -125,6 +126,64 @@ public final class AirWarNativeIntegrationRegression {
                         !AirWarNativeControlsPolicy.linkIdentityMatches(true, true, true, true, OWNER, OWNER,
                                 ENGINE, ENGINE, OVERWORLD, OVERWORLD, CONTROLLER, OTHER),
                 "owner changes, engine replacement, dimension changes and controller replacement revoke a link");
+        check(!AirWarNativeControlsPolicy.linkIdentityMatches(true, true, true, true,
+                        OTHER, OWNER, OWNER, ENGINE, ENGINE, OVERWORLD, OVERWORLD, CONTROLLER, CONTROLLER),
+                "a stored owner mismatch revokes a link even after both live endpoints transfer to the same owner");
+    }
+
+    private static void nativeControlConsistency() throws Exception {
+        check(AirWarNativeControlsPolicy.manualControllerActionAllowed(true, false, false) &&
+                        !AirWarNativeControlsPolicy.manualControllerActionAllowed(false, false, false) &&
+                        !AirWarNativeControlsPolicy.manualControllerActionAllowed(true, true, false) &&
+                        AirWarNativeControlsPolicy.mayRemoveNativeLink(true, true) &&
+                        !AirWarNativeControlsPolicy.mayRemoveNativeLink(false, true),
+                "an owner can stop with a partial set or remove a stale listed link, while start remains all-links strict");
+        check(AirWarNativeControlsPolicy.currentEndpointMayAct(true, true, true) &&
+                        !AirWarNativeControlsPolicy.currentEndpointMayAct(true, false, true) &&
+                        !AirWarNativeControlsPolicy.currentEndpointMayAct(true, true, false),
+                "partial shutdown can reach each current endpoint individually but never an unknown or foreign motor");
+        check(AirWarNativeControlsPolicy.powerUpdateRequiresCompleteLinks(1) &&
+                        !AirWarNativeControlsPolicy.powerUpdateRequiresCompleteLinks(0),
+                "positive redstone power remains all-links strict while zero-power reduction may filter endpoints");
+        check(AirWarNativeControlsPolicy.mayResolveLinkedEndpoint(true, true) &&
+                        !AirWarNativeControlsPolicy.mayResolveLinkedEndpoint(false, true) &&
+                        !AirWarNativeControlsPolicy.mayResolveLinkedEndpoint(true, false),
+                "missing chunks and stale link records are rejected before querying native endpoints");
+        check(AirWarNativeControlsPolicy.canAddLinkedEngine(63, false, true) &&
+                        !AirWarNativeControlsPolicy.canAddLinkedEngine(64, false, true) &&
+                        AirWarNativeControlsPolicy.canAddLinkedEngine(64, true, true) &&
+                        !AirWarNativeControlsPolicy.canAddLinkedEngine(63, false, false),
+                "the 64-link ceiling is checked before mutation while an existing registered position can be refreshed");
+
+        long now = 9000;
+        check(AirWarNativeControlsPolicy.controllerSessionMatches(true, true, true, true, true,
+                        now, now - AirWarNativeControlsPolicy.CONTROLLER_SESSION_TTL_TICKS) &&
+                        !AirWarNativeControlsPolicy.controllerSessionMatches(true, true, true, true, true,
+                                now, now - AirWarNativeControlsPolicy.CONTROLLER_SESSION_TTL_TICKS - 1) &&
+                        !AirWarNativeControlsPolicy.controllerSessionMatches(true, false, true, true, true, now, now) &&
+                        !AirWarNativeControlsPolicy.controllerSessionMatches(true, true, true, true, false, now, now),
+                "the five-minute idle session expires and still revokes on dimension or owner changes");
+        check(AirWarNativeControlsPolicy.controllerSessionMatches(true, true, true, true, true, now + 1, now),
+                "a successful server operation renews the bounded session activity time");
+        check(AirWarNativeControlsPolicy.placementEventAccepted(true, true, false, true, true, true) &&
+                        !AirWarNativeControlsPolicy.placementEventAccepted(true, true, true, true, true, true) &&
+                        !AirWarNativeControlsPolicy.placementEventAccepted(true, false, false, true, true, true) &&
+                        !AirWarNativeControlsPolicy.placementEventAccepted(false, true, false, true, true, true),
+                "ownership capture requires final non-cancelled NeoForge placement, not merely an initial block write");
+
+        String controls = Files.readString(Path.of("src/main/java/local/cmi/core/AirWarNativeControls.java"));
+        String controllerMixin = Files.readString(Path.of("src/main/java/local/cmi/mixin/airwar/RocketDataLinkControllerAuthorizationMixin.java"));
+        String launcherMixin = Files.readString(Path.of("src/main/java/local/cmi/mixin/airwar/AntiAircraftTargetAuthorizationMixin.java"));
+        String main = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
+        check(controls.contains("link.owner(), controllerOwner, engineOwner") &&
+                        controllerMixin.contains("mayResolveControllerEndpoint") &&
+                        controllerMixin.contains("mayResolveRedstoneEndpoint") &&
+                        controllerMixin.contains("cmi$filterStopEndpoint") &&
+                        controllerMixin.contains("cmi$filterRedstoneState") &&
+                        launcherMixin.contains("boolean nativeAccepted = isTargetAllowed(target)") &&
+                        launcherMixin.contains("mayLaunchTarget") &&
+                        main.contains("AirWarNativeControls.observePlacementEvent(event)"),
+                "production revalidates stored owners, filters shutdown endpoints, checks the native launch filter and observes final placement");
     }
 
     private static void optionalIntegrationStructure() throws Exception {

@@ -13,12 +13,16 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Adds CMI authorization after the original filter and repeats it at the native launch boundary. */
 @Pseudo
 @Mixin(targets = "hi.block.entity.AntiAircraftLauncherBlockEntity", remap = false)
 public abstract class AntiAircraftTargetAuthorizationMixin {
+    @Shadow(remap = false)
+    private boolean isTargetAllowed(Entity target) { throw new AssertionError(); }
+
     @WrapMethod(method = "isTargetAllowed(Lnet/minecraft/world/entity/Entity;)Z", remap = false)
     private boolean cmi$filterAuthorizedTargets(Entity target, Operation<Boolean> original) {
         boolean nativeAllowed = original.call(target);
@@ -29,7 +33,9 @@ public abstract class AntiAircraftTargetAuthorizationMixin {
             at = @At("HEAD"), cancellable = true, remap = false)
     private void cmi$revalidateBeforeLaunch(Level level, BlockPos position, BlockState state,
                                             Entity target, CallbackInfo callback) {
-        if (!AirWarNativeControls.mayLaunchTarget((BlockEntity) (Object) this, level, position, target, true))
+        boolean nativeAccepted = isTargetAllowed(target);
+        if (!AirWarNativeControls.mayLaunchTarget((BlockEntity) (Object) this, level, position, target,
+                nativeAccepted))
             callback.cancel();
     }
 

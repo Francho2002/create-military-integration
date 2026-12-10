@@ -80,6 +80,7 @@ public final class CreateMilitaryIntegration {
         if(level.getServer().isSameThread())invalidate.run();else level.getServer().execute(invalidate);
     }
     private void componentPlaced(BlockEvent.EntityPlaceEvent event){
+        AirWarNativeControls.observePlacementEvent(event);
         if(!(event.getLevel() instanceof ServerLevel level)||!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer placer))return;
         if(event.isCanceled())return;
         var pos=event.getPos();
