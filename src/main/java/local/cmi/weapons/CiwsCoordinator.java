@@ -152,8 +152,10 @@ public final class CiwsCoordinator {
     /** Stores a typed onboard radar reference for inspection; this binding never authorizes CIWS operation. */
     public static String bindSableRadar(ServerLevel parent, UUID mountShip, BlockPos mountLocalPos,
                                         UUID radarShip, BlockPos radarLocalPos, UUID player) {
-        MountedBlockReference mountRef = MountedBlockReference.sable(parent.dimension().location(), mountShip, mountLocalPos);
-        MountedBlockReference radarRef = MountedBlockReference.sable(parent.dimension().location(), radarShip, radarLocalPos);
+        MountedBlockReference mountRef = MountedBlockReference.currentSableComponent(parent, mountShip, mountLocalPos).orElse(null);
+        MountedBlockReference radarRef = MountedBlockReference.currentSableComponent(parent, radarShip, radarLocalPos).orElse(null);
+        if (mountRef == null || radarRef == null)
+            return "mounted components need current persisted identities and confirmed Sable Cleanup owners";
         var resolvedMount = mountRef.resolve(parent).orElse(null);
         if (resolvedMount == null || !(resolvedMount.blockEntity() instanceof CompactCannonMountBlockEntity mount))
             return "mount must resolve to a loaded compact mount in the selected Sable plot";

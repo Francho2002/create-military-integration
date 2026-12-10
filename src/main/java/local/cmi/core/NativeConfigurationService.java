@@ -20,7 +20,7 @@ public final class NativeConfigurationService {
 
     public enum Denial {
         NONE, INVALID_REQUEST, WRONG_THREAD, UNAUTHENTICATED, WRONG_DIMENSION, COMPONENT_UNAVAILABLE,
-        COMPONENT_REPLACED, WRONG_COMPONENT, OUT_OF_REACH, UNKNOWN_OWNER, OWNER_MISMATCH, STALE_OWNER_DATA,
+        COMPONENT_REPLACED, IDENTITY_UNAVAILABLE, WRONG_COMPONENT, OUT_OF_REACH, UNKNOWN_OWNER, OWNER_MISMATCH, STALE_OWNER_DATA,
         INVALID_VALUE
     }
 
@@ -54,12 +54,19 @@ public final class NativeConfigurationService {
         boolean authenticated = player.isAlive() && !player.isSpectator() && player.serverLevel() == context &&
                 onServerThread && context.getServer().getPlayerList().getPlayer(player.getUUID()) == player;
         boolean sameDimension = context.dimension().location().equals(reference.dimension());
-        MountedBlockReference.Resolved resolved = sameDimension ? reference.resolve(context).orElse(null) : null;
+        if (!onServerThread) return denied(Denial.WRONG_THREAD);
+        if (!authenticated) return denied(Denial.UNAUTHENTICATED);
+        if (!sameDimension) return denied(Denial.WRONG_DIMENSION);
+        if (reference.space() == MountedBlockReference.Space.SABLE && !reference.hasBoundSableIdentity())
+            return denied(Denial.IDENTITY_UNAVAILABLE);
+        MountedBlockReference.Resolved resolved = reference.resolveLocation(context).orElse(null);
         BlockEntity current = resolved == null ? null : resolved.blockEntity();
         boolean componentAvailable = current != null && !current.isRemoved() && current.getLevel() == resolved.level() &&
                 current.getBlockPos().equals(resolved.storedPosition());
         boolean sameInstance = componentAvailable && current == expectedInstance;
         boolean expectedType = componentAvailable && current.getClass() == expectedInstance.getClass();
+        if (reference.space() == MountedBlockReference.Space.SABLE && sameInstance &&
+                !reference.matchesCurrentComponent(current)) return denied(Denial.COMPONENT_REPLACED);
         Vec3 center = resolved == null ? null : resolved.worldCenter();
         boolean inReach = authenticated && center != null && finite(center) &&
                 player.position().distanceToSqr(center) <= ACCESS_DISTANCE_SQR;
@@ -259,7 +266,8 @@ public final class NativeConfigurationService {
 
     static boolean componentOwnerConsistent(MountedBlockReference.Space space, BlockEntity currentComponent,
                                             UUID effectiveOwner) {
-        if (space == MountedBlockReference.Space.SABLE) return effectiveOwner != null;
+        if (space == MountedBlockReference.Space.SABLE)
+            return effectiveOwner != null && MountedComponentIdentity.read(currentComponent).isPresent();
         if (space != MountedBlockReference.Space.WORLD || effectiveOwner == null) return false;
         LandComponentOwnership.Resolution ownership = LandComponentOwnership.resolve(currentComponent);
         return ownership.confirmed() && effectiveOwner.equals(ownership.actor().owner());
@@ -268,7 +276,7 @@ public final class NativeConfigurationService {
     static boolean componentOwnerConsistent(MountedBlockReference.Space space, boolean currentComponent,
                                             boolean nativeOwnerSource, UUID nativeOwner, String nativeIff,
                                             CompoundTag componentData, UUID effectiveOwner) {
-        if (space == MountedBlockReference.Space.SABLE) return effectiveOwner != null;
+        if (space == MountedBlockReference.Space.SABLE) return false;
         if (space != MountedBlockReference.Space.WORLD || effectiveOwner == null) return false;
         LandComponentOwnership.Resolution ownership = LandComponentOwnership.resolveWorld(currentComponent,
                 nativeOwnerSource, nativeOwner, nativeIff, componentData);

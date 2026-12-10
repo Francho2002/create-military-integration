@@ -303,7 +303,7 @@ public final class BetterMissilesNativeControls {
             long z = (long) localChunk.z * 16L + Math.floorMod(stored.getZ(), 16);
             if (x < 0 || x > Integer.MAX_VALUE || z < 0 || z > Integer.MAX_VALUE) return null;
             BlockPos local = new BlockPos((int) x, stored.getY(), (int) z);
-            return MountedBlockReference.sable(level.dimension().location(), shipId, local);
+            return MountedBlockReference.currentSableComponent(level, shipId, local).orElse(null);
         } catch (RuntimeException | LinkageError unavailable) {
             return null;
         }

@@ -81,7 +81,13 @@ public final class CreateMilitaryIntegration {
     }
     private void componentPlaced(BlockEvent.EntityPlaceEvent event){
         var confirmation=AirWarNativeControls.observePlacementEvent(event);
-        if(!(event.getLevel() instanceof ServerLevel level)||!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer placer)){
+        if(!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer placer)){
+            AirWarNativeControls.rejectPlacement(confirmation);
+            return;
+        }
+        var eventLevel=event.getLevel();
+        ServerLevel schedulingLevel=placer.serverLevel();
+        if(eventLevel.isClientSide()||schedulingLevel==null||schedulingLevel.getServer()==null||!schedulingLevel.getServer().isSameThread()){
             AirWarNativeControls.rejectPlacement(confirmation);
             return;
         }
@@ -91,25 +97,31 @@ public final class CreateMilitaryIntegration {
         }
         var pos=event.getPos().immutable();
         var expectedBlock=event.getPlacedBlock().getBlock();
-        if(!level.hasChunkAt(pos)){
+        if(!eventLevel.hasChunkAt(pos)){
             AirWarNativeControls.rejectPlacement(confirmation);
             return;
         }
-        var expectedInstance=level.getBlockEntity(pos);
-        if(expectedInstance==null){
+        var expectedInstance=eventLevel.getBlockEntity(pos);
+        if(expectedInstance==null||expectedInstance.getLevel()==null||
+                !expectedInstance.getLevel().dimension().location().equals(placer.serverLevel().dimension().location())){
             AirWarNativeControls.rejectPlacement(confirmation);
             return;
         }
+        MountedComponentIdentity.invalidateForPlacementAttempt(expectedInstance,schedulingLevel);
         // The event may still be cancelled or the block replaced by a later listener; finalize next tick.
-        var server=level.getServer();
+        var server=schedulingLevel.getServer();
         try{
             server.tell(new net.minecraft.server.TickTask(server.getTickCount()+1,()->{
                 try{
-                    boolean committed=!event.isCanceled()&&level.hasChunkAt(pos)&&level.getBlockEntity(pos)==expectedInstance&&
-                            level.getBlockState(pos).getBlock()==expectedBlock;
-                    if(confirmation!=null){
+                    boolean committed=!event.isCanceled()&&eventLevel.hasChunkAt(pos)&&eventLevel.getBlockEntity(pos)==expectedInstance&&
+                            eventLevel.getBlockState(pos).getBlock()==expectedBlock;
+                    if(committed)MountedComponentIdentity.captureCommittedPlacement(
+                            expectedInstance,eventLevel,placer,pos,expectedBlock,true);
+                    if(confirmation!=null&&eventLevel instanceof ServerLevel level){
                         AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed);
-                    }else if(committed&&!AirWarNativeControls.isDataLinkController(expectedInstance)&&
+                    }else if(confirmation!=null){
+                        AirWarNativeControls.rejectPlacement(confirmation);
+                    }else if(committed&&eventLevel instanceof ServerLevel level&&!AirWarNativeControls.isDataLinkController(expectedInstance)&&
                             NativeConfigurationService.capturePlacedLandComponent(
                             level,placer,pos,expectedBlock,expectedInstance,true)){
                         AirWarNativeControls.initializePlacedIdentity(expectedInstance,placer.getUUID());

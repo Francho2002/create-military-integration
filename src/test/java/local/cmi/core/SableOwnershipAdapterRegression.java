@@ -146,7 +146,9 @@ public final class SableOwnershipAdapterRegression {
                 "manual claim is absent and authenticated land placement captures Air War ownership only after event confirmation");
         check(combat.contains("SableCleanupApi.getOwner(level, subLevelId)") || adapter.contains("SableCleanupApi.getOwner(level, subLevelId)"),
                 "authority is queried directly from the Cleanup API with the current level and ID");
-        check(mounted.contains("SableOwnershipAdapter.resolve(level, shipUuid)"), "mounted Sable block identity uses Cleanup API, not old block NBT");
+        check(mounted.replaceAll("\\s+", "").contains("SableOwnershipAdapter.resolve(resolved.level(),shipUuid)") &&
+                        mounted.contains("hasBoundSableIdentity()") && mounted.contains("boundOwnerMatches(actor.owner())"),
+                "mounted Sable identity requires a current Cleanup owner plus the bound component and owner identities");
         check(commands.contains("event.getPrevious()") && commands.contains("event.getOwner()") &&
                         commands.contains("CombatServices.invalidateContacts(level)"), "owner change invalidates level-scoped contact snapshots");
         check(commands.contains("level.getServer().isSameThread()") && commands.contains("level.getServer().execute(invalidate)"),

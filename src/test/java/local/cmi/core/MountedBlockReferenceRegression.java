@@ -29,6 +29,101 @@ public final class MountedBlockReferenceRegression {
         check(!sable.equals(otherShipSamePosition), "same local position on different ships is a different reference");
         check(MountedBlockReference.load(new CompoundTag()).isEmpty(), "empty reference rejected");
 
+        UUID componentId = UUID.fromString("29cc6718-8b13-4233-9b5e-75a0e5ca76e0");
+        UUID ownerId = UUID.fromString("03f8887d-86d8-40f0-ad11-6d4ec32c3fcb");
+        ResourceLocation family = ResourceLocation.parse("cmi:warium_radar_spear_hardpoint");
+        MountedComponentIdentity.Identity identity = new MountedComponentIdentity.Identity(componentId, dimension, family);
+        MountedBlockReference boundSable = MountedBlockReference.sable(dimension, ship, local, identity, ownerId);
+        check(boundSable.hasBoundSableIdentity() && boundSable.equals(MountedBlockReference.load(boundSable.save()).orElseThrow()),
+                "Sable identity and owner persist in the typed reference");
+        check(!boundSable.equals(MountedBlockReference.sable(dimension, ship, local.offset(1, 0, 0), identity, ownerId)),
+                "component identity is bound to its exact local reference position");
+        check(boundSable.boundOwnerMatches(ownerId) && !boundSable.boundOwnerMatches(UUID.randomUUID()),
+                "a changed Cleanup owner invalidates the bound reference");
+        check(!sable.hasBoundSableIdentity() && !sable.boundOwnerMatches(ownerId),
+                "legacy location reference remains non-authoritative");
+
+        CompoundTag identityData = new CompoundTag();
+        identityData.putString("unrelated", "preserved");
+        MountedComponentIdentity.PlacementFacts validPlacement = new MountedComponentIdentity.PlacementFacts(
+                true, true, true, true, true, true);
+        check(MountedComponentIdentity.capture(identityData, componentId, dimension, family, validPlacement),
+                "committed authenticated placement records component identity");
+        check("preserved".equals(identityData.getString("unrelated")), "identity capture preserves unrelated persistent fields");
+        MountedComponentIdentity.Identity readIdentity = MountedComponentIdentity.read(identityData, dimension, family).orElseThrow();
+        check(identity.equals(readIdentity), "versioned identity round trips with actual dimension and component family");
+        CompoundTag fullSerializedNbt = new CompoundTag();
+        fullSerializedNbt.putString("id", "wariumce:radar_spear_hardpoint");
+        fullSerializedNbt.putInt("x", 12);
+        fullSerializedNbt.putInt("y", 70);
+        fullSerializedNbt.putInt("z", 8);
+        fullSerializedNbt.put("NeoForgeData", identityData.copy());
+        check(MountedComponentIdentity.read(fullSerializedNbt, dimension, family).isEmpty() &&
+                        MountedComponentIdentity.read(fullSerializedNbt.getCompound("NeoForgeData"), dimension, family)
+                                .map(identity::equals).orElse(false),
+                "full BlockEntity NBT keeps identity nested in NeoForgeData and root fields grant nothing");
+        check(!identity.equals(new MountedComponentIdentity.Identity(UUID.randomUUID(), dimension, family)),
+                "replacement at the same coordinate has a distinct component identity");
+        check(MountedComponentIdentity.read(identityData, ResourceLocation.parse("minecraft:the_nether"), family).isEmpty(),
+                "identity cannot cross dimensions");
+        check(MountedComponentIdentity.read(identityData, dimension, ResourceLocation.parse("create:radar" )).isEmpty(),
+                "identity cannot cross component families");
+
+        CompoundTag copiedIdentityData = identityData.copy();
+        UUID replacementId = UUID.fromString("42e30c63-0ff4-4319-87e3-aed232929c79");
+        check(MountedComponentIdentity.invalidate(copiedIdentityData) &&
+                        MountedComponentIdentity.read(copiedIdentityData, dimension, family).isEmpty(),
+                "a placement attempt revokes copied identity before final confirmation");
+        check("preserved".equals(copiedIdentityData.getString("unrelated")),
+                "replacement invalidation preserves unrelated persistent fields");
+        check(MountedComponentIdentity.capture(copiedIdentityData, replacementId, dimension, family, validPlacement),
+                "a newly accepted placement rotates copied identity metadata");
+        check(MountedComponentIdentity.read(copiedIdentityData, dimension, family).orElseThrow().id().equals(replacementId),
+                "placement replacement invalidates the prior component id");
+
+        CompoundTag rejectedPlacementData = identityData.copy();
+        check(!MountedComponentIdentity.capture(rejectedPlacementData, replacementId, dimension, family,
+                        new MountedComponentIdentity.PlacementFacts(true, true, false, true, true, true)) &&
+                        identity.equals(MountedComponentIdentity.read(rejectedPlacementData, dimension, family).orElseThrow()),
+                "cancelled placement neither writes nor erases a prior component identity");
+        check(!MountedComponentIdentity.capture(new CompoundTag(), replacementId, dimension, family,
+                        new MountedComponentIdentity.PlacementFacts(true, false, true, true, true, true)),
+                "unauthenticated placement cannot create identity");
+        check(!MountedComponentIdentity.capture(new CompoundTag(), replacementId, dimension, family,
+                        new MountedComponentIdentity.PlacementFacts(true, true, true, false, true, true)),
+                "replaced or stale placement instance cannot create identity");
+        CompoundTag cancelledReplacement = identityData.copy();
+        MountedComponentIdentity.invalidate(cancelledReplacement);
+        check(!MountedComponentIdentity.capture(cancelledReplacement, replacementId, dimension, family,
+                        new MountedComponentIdentity.PlacementFacts(true, true, false, true, true, true)) &&
+                        MountedComponentIdentity.read(cancelledReplacement, dimension, family).isEmpty(),
+                "cancelled replacement stays without a copied or newly minted identity");
+
+        CompoundTag incomplete = identityData.copy();
+        incomplete.remove(MountedComponentIdentity.FAMILY_KEY);
+        check(MountedComponentIdentity.read(incomplete, dimension, family).isEmpty(), "partial persistent identity rejected");
+        CompoundTag unknownVersion = identityData.copy();
+        unknownVersion.putInt(MountedComponentIdentity.VERSION_KEY, MountedComponentIdentity.VERSION + 1);
+        check(MountedComponentIdentity.read(unknownVersion, dimension, family).isEmpty(), "unknown identity version rejected");
+        CompoundTag malformed = identityData.copy();
+        malformed.putString(MountedComponentIdentity.DIMENSION_KEY, "not a dimension");
+        check(MountedComponentIdentity.read(malformed, dimension, family).isEmpty(), "malformed identity rejected");
+
+        CompoundTag partialReference = boundSable.save();
+        partialReference.remove("ownerIdentity");
+        check(MountedBlockReference.load(partialReference).isEmpty(), "partial reference binding rejected");
+        CompoundTag worldWithIdentity = world.save();
+        worldWithIdentity.putUUID("componentIdentity", componentId);
+        check(MountedBlockReference.load(worldWithIdentity).isEmpty(), "WORLD reference cannot carry mounted identity");
+
+        check(MountedComponentIdentity.familyForType(com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity.class,
+                        ResourceLocation.parse("wariumce:loaded_hardpoint" )).equals(family) &&
+                MountedComponentIdentity.familyForType(com.wariumce.block.entity.EmptyMissileHardpointBlockEntity.class,
+                        ResourceLocation.parse("wariumce:empty_hardpoint" )).equals(family),
+                "audited Warium loaded/empty transition preserves only its shared component family");
+        check(!MountedComponentIdentity.familyForType(String.class, ResourceLocation.parse("test:unknown_component")).equals(family),
+                "unrecognized component types do not inherit the Warium transition family");
+
         CompoundTag missingShip = sable.save();
         missingShip.remove("ship");
         check(MountedBlockReference.load(missingShip).isEmpty(), "SABLE reference without ship UUID rejected");

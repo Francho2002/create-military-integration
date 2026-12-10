@@ -19,17 +19,32 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 
-/** Stable, explicit location for a system block in either a parent world or a Sable ship plot. */
-public record MountedBlockReference(Space space, ResourceLocation dimension, UUID shipUuid, BlockPos position) {
+/** Stable location plus optional component/owner evidence for a block in a parent world or Sable plot. */
+public record MountedBlockReference(Space space, ResourceLocation dimension, UUID shipUuid, BlockPos position,
+                                   UUID componentIdentity, ResourceLocation componentFamily, UUID ownerIdentity) {
     public enum Space { WORLD, SABLE }
 
     public record Resolved(ServerLevel level, BlockPos requestedPosition, BlockPos storedPosition,
                            BlockEntity blockEntity, UUID shipUuid, Vec3 worldCenter) {}
 
+    /** Source-compatible location-only constructor; legacy references remain non-authoritative for Sable. */
+    public MountedBlockReference(Space space, ResourceLocation dimension, UUID shipUuid, BlockPos position) {
+        this(space, dimension, shipUuid, position, null, null, null);
+    }
+
     public MountedBlockReference {
         if (space == null || dimension == null || position == null) throw new IllegalArgumentException("missing reference field");
         if (space == Space.WORLD && shipUuid != null) throw new IllegalArgumentException("WORLD references cannot carry a ship UUID");
         if (space == Space.SABLE && shipUuid == null) throw new IllegalArgumentException("SABLE references require a ship UUID");
+        boolean noComponentIdentity = componentIdentity == null && componentFamily == null && ownerIdentity == null;
+        boolean fullComponentIdentity = componentIdentity != null && componentFamily != null && ownerIdentity != null;
+        if (!noComponentIdentity && !fullComponentIdentity)
+            throw new IllegalArgumentException("component identity, family and owner must be stored together");
+        if (space == Space.WORLD && !noComponentIdentity)
+            throw new IllegalArgumentException("WORLD references cannot carry mounted Sable identity");
+        if (fullComponentIdentity && (new UUID(0L, 0L).equals(componentIdentity) ||
+                new UUID(0L, 0L).equals(ownerIdentity)))
+            throw new IllegalArgumentException("zero UUID is not valid mounted identity evidence");
         position = position.immutable();
     }
 
@@ -42,12 +57,59 @@ public record MountedBlockReference(Space space, ResourceLocation dimension, UUI
         return new MountedBlockReference(Space.SABLE, dimension, shipUuid, localPosition);
     }
 
+    public static MountedBlockReference sable(ResourceLocation dimension, UUID shipUuid, BlockPos localPosition,
+                                              MountedComponentIdentity.Identity identity, UUID owner) {
+        if (identity == null || !dimension.equals(identity.dimension()) || owner == null)
+            throw new IllegalArgumentException("Sable reference requires matching component identity and owner");
+        return new MountedBlockReference(Space.SABLE, dimension, shipUuid, localPosition,
+                identity.id(), identity.family(), owner);
+    }
+
+    public boolean hasBoundSableIdentity() {
+        return space == Space.SABLE && componentIdentity != null && componentFamily != null && ownerIdentity != null;
+    }
+
+    public boolean boundOwnerMatches(UUID currentOwner) {
+        return hasBoundSableIdentity() && currentOwner != null && ownerIdentity.equals(currentOwner);
+    }
+
+    public boolean matchesCurrentComponent(BlockEntity component) {
+        if (!hasBoundSableIdentity()) return false;
+        return MountedComponentIdentity.matches(component,
+                new MountedComponentIdentity.Identity(componentIdentity, dimension, componentFamily));
+    }
+
+    /** Captures current loaded component identity and Cleanup ownership; it never creates missing metadata. */
+    public static Optional<MountedBlockReference> currentSableComponent(ServerLevel parent, UUID shipUuid,
+                                                                        BlockPos localPosition) {
+        if (parent == null || shipUuid == null || localPosition == null || parent.getServer() == null ||
+                !parent.getServer().isSameThread()) return Optional.empty();
+        MountedBlockReference location = sable(parent.dimension().location(), shipUuid, localPosition);
+        Resolved resolved = location.resolveLocation(parent).orElse(null);
+        if (resolved == null) return Optional.empty();
+        try {
+            Actor actor = sableActor(shipUuid, resolved);
+            if (actor == null || actor.owner() == null || !CombatServices.identityConfirmed(resolved.level(), actor))
+                return Optional.empty();
+            MountedComponentIdentity.Identity identity = MountedComponentIdentity.read(resolved.blockEntity()).orElse(null);
+            if (identity == null || !identity.dimension().equals(parent.dimension().location())) return Optional.empty();
+            return Optional.of(sable(parent.dimension().location(), shipUuid, localPosition, identity, actor.owner()));
+        } catch (RuntimeException | LinkageError unavailable) {
+            return Optional.empty();
+        }
+    }
+
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putString("space", space.name());
         tag.putString("dimension", dimension.toString());
         tag.putLong("position", position.asLong());
         if (shipUuid != null) tag.putUUID("ship", shipUuid);
+        if (hasBoundSableIdentity()) {
+            tag.putUUID("componentIdentity", componentIdentity);
+            tag.putString("componentFamily", componentFamily.toString());
+            tag.putUUID("ownerIdentity", ownerIdentity);
+        }
         return tag;
     }
 
@@ -56,21 +118,39 @@ public record MountedBlockReference(Space space, ResourceLocation dimension, UUI
                 !tag.contains("position", Tag.TAG_LONG)) return Optional.empty();
         ResourceLocation dimension;
         try { dimension = ResourceLocation.parse(tag.getString("dimension")); }
-        catch (IllegalArgumentException malformedDimension) { return Optional.empty(); }
+        catch (RuntimeException malformedDimension) { return Optional.empty(); }
         String value = tag.getString("space");
+        boolean anyIdentity = tag.contains("componentIdentity") || tag.contains("componentFamily") || tag.contains("ownerIdentity");
         if (Space.WORLD.name().equals(value)) {
-            if (tag.contains("ship")) return Optional.empty();
+            if (tag.contains("ship") || anyIdentity) return Optional.empty();
             return Optional.of(world(dimension, BlockPos.of(tag.getLong("position"))));
         }
-        if (Space.SABLE.name().equals(value) && tag.hasUUID("ship")) {
-            return Optional.of(sable(dimension, tag.getUUID("ship"), BlockPos.of(tag.getLong("position"))));
+        if (!Space.SABLE.name().equals(value) || !tag.hasUUID("ship")) return Optional.empty();
+        BlockPos position = BlockPos.of(tag.getLong("position"));
+        if (!anyIdentity) return Optional.of(sable(dimension, tag.getUUID("ship"), position));
+        if (!tag.hasUUID("componentIdentity") || !tag.hasUUID("ownerIdentity") ||
+                !tag.contains("componentFamily", Tag.TAG_STRING)) return Optional.empty();
+        try {
+            ResourceLocation family = ResourceLocation.parse(tag.getString("componentFamily"));
+            if (new UUID(0L, 0L).equals(tag.getUUID("componentIdentity")) ||
+                    new UUID(0L, 0L).equals(tag.getUUID("ownerIdentity"))) return Optional.empty();
+            return Optional.of(new MountedBlockReference(Space.SABLE, dimension, tag.getUUID("ship"), position,
+                    tag.getUUID("componentIdentity"), family, tag.getUUID("ownerIdentity")));
+        } catch (RuntimeException malformedIdentity) {
+            return Optional.empty();
         }
-        return Optional.empty();
     }
 
-    /** Resolves only existing, already-loaded chunks and block entities. It never requests chunk loads. */
+    /** Resolves only already-loaded components. Bound Sable references must also match the current identity. */
     public Optional<Resolved> resolve(ServerLevel parent) {
-        if (parent == null || !parent.getServer().isSameThread()) return Optional.empty();
+        Optional<Resolved> resolved = resolveLocation(parent);
+        if (resolved.isEmpty() || space != Space.SABLE || !hasBoundSableIdentity()) return resolved;
+        return matchesCurrentComponent(resolved.get().blockEntity()) ? resolved : Optional.empty();
+    }
+
+    /** Location lookup is available for inspection; it is not sufficient for administrative authority. */
+    public Optional<Resolved> resolveLocation(ServerLevel parent) {
+        if (parent == null || parent.getServer() == null || !parent.getServer().isSameThread()) return Optional.empty();
         ResourceKey<Level> dimensionKey = ResourceKey.create(Registries.DIMENSION, dimension);
         ServerLevel level = parent.getServer().getLevel(dimensionKey);
         if (level == null) return Optional.empty();
@@ -81,14 +161,26 @@ public record MountedBlockReference(Space space, ResourceLocation dimension, UUI
         }
     }
 
-    /** Sable-mounted components inherit only a confirmed current owner from Sable Cleanup. */
+    /** Sable-mounted components require a bound reference and the same confirmed Cleanup owner. */
     public Actor actor(ServerLevel parent) {
         Optional<Resolved> resolved = resolve(parent);
         if (resolved.isEmpty()) return new Actor(null, "", space == Space.SABLE ? shipUuid : null);
         if (space == Space.WORLD) return CombatServices.actor(resolved.get().level(), resolved.get().storedPosition());
-        ServerLevel level = resolved.get().level();
-        var ownership = SableOwnershipAdapter.resolve(level, shipUuid);
-        if (resolved.get().blockEntity() instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer)
+        if (!hasBoundSableIdentity() || !matchesCurrentComponent(resolved.get().blockEntity()))
+            return new Actor(null, "", shipUuid);
+        try {
+            Actor actor = sableActor(shipUuid, resolved.get());
+            return actor != null && boundOwnerMatches(actor.owner()) &&
+                    CombatServices.identityConfirmed(resolved.get().level(), actor)
+                    ? actor : new Actor(null, "", shipUuid);
+        } catch (RuntimeException | LinkageError unavailable) {
+            return new Actor(null, "", shipUuid);
+        }
+    }
+
+    private static Actor sableActor(UUID shipUuid, Resolved resolved) {
+        var ownership = SableOwnershipAdapter.resolve(resolved.level(), shipUuid);
+        if (resolved.blockEntity() instanceof com.mrvew.firecontrol.block.BallisticComputerBlockEntity computer)
             return SableOwnershipAdapter.actorWithNativeIff(shipUuid, ownership, computer.owner(), computer.iffCode());
         return SableOwnershipAdapter.actor(shipUuid, ownership);
     }

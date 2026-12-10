@@ -104,9 +104,10 @@ public final class NativeConfigurationRegression {
         CompoundTag staleMountedOwner = new CompoundTag();
         staleMountedOwner.putUUID("cmiOwner", OTHER);
         check(sableReference.space() == MountedBlockReference.Space.SABLE &&
-                        NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.SABLE,
-                                null, OWNER),
-                "Sable mounted component identity follows the current Cleanup owner and ignores stale CMI owner metadata");
+                        !sableReference.hasBoundSableIdentity() &&
+                        !NativeConfigurationService.componentOwnerConsistent(MountedBlockReference.Space.SABLE,
+                                null, OWNER) && staleMountedOwner.getUUID("cmiOwner").equals(OTHER),
+                "Sable ownership requires a bound component identity plus current Cleanup evidence; CMI owner data is ignored");
         CompoundTag validLandOwner = new CompoundTag();
         validLandOwner.putUUID("cmiOwner", OWNER);
         LandComponentOwnership.Resolution currentComponent = LandComponentOwnership.resolveWorld(true, false, null, "", validLandOwner);
@@ -213,13 +214,16 @@ public final class NativeConfigurationRegression {
         int observedEventAt = placementIntegration.indexOf("AirWarNativeControls.observePlacementEvent(event);");
         int deferredCheckAt = placementIntegration.indexOf("server.tell(newnet.minecraft.server.TickTask(server.getTickCount()+1,()->{", observedEventAt);
         int cancellationCheckAt = placementIntegration.indexOf("!event.isCanceled()", deferredCheckAt);
+        int identityCaptureAt = placementIntegration.indexOf(
+                "MountedComponentIdentity.captureCommittedPlacement(expectedInstance,eventLevel,placer,pos,expectedBlock,true)",
+                deferredCheckAt);
         int genericCaptureAt = placementIntegration.indexOf(
                 "NativeConfigurationService.capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,true)",
                 deferredCheckAt);
         check(observedEventAt >= 0 && deferredCheckAt > observedEventAt && cancellationCheckAt > deferredCheckAt &&
-                        genericCaptureAt > deferredCheckAt && placementIntegration.contains(
+                        identityCaptureAt > cancellationCheckAt && genericCaptureAt > deferredCheckAt && placementIntegration.contains(
                         "AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed);") &&
-                        placementIntegration.contains("elseif(committed&&!AirWarNativeControls.isDataLinkController(expectedInstance)&&"),
+                        placementIntegration.contains("elseif(committed&&eventLevelinstanceofServerLevellevel&&!AirWarNativeControls.isDataLinkController(expectedInstance)&&"),
                 "placement event is observed after useOn and ownership confirmation is deferred until cancellation can be rechecked");
         check(!integration.contains("Commands.literal(\"claim\")") && airWarControls.replaceAll("\\s+", "").contains(
                         "NativeConfigurationService.capturePlacedLandComponent(level,player,candidate.targetPosition(),candidate.expectedBlock(),candidate.controller(),true)") &&

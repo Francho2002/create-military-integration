@@ -111,8 +111,10 @@ public final class RadarSpearAutomation {
     /** Stores a typed onboard radar reference for inspection; this binding never enables automation or fire. */
     public static String bindSableRadar(ServerLevel parent, UUID hardpointShip, BlockPos hardpointLocalPos,
                                         UUID radarShip, BlockPos radarLocalPos, UUID player) {
-        MountedBlockReference hardpointRef = MountedBlockReference.sable(parent.dimension().location(), hardpointShip, hardpointLocalPos);
-        MountedBlockReference radarRef = MountedBlockReference.sable(parent.dimension().location(), radarShip, radarLocalPos);
+        MountedBlockReference hardpointRef = MountedBlockReference.currentSableComponent(parent, hardpointShip, hardpointLocalPos).orElse(null);
+        MountedBlockReference radarRef = MountedBlockReference.currentSableComponent(parent, radarShip, radarLocalPos).orElse(null);
+        if (hardpointRef == null || radarRef == null)
+            return "mounted components need current persisted identities and confirmed Sable Cleanup owners";
         var resolvedLauncher = hardpointRef.resolve(parent).orElse(null);
         if (resolvedLauncher == null || !(resolvedLauncher.blockEntity() instanceof RadarSpearMissileHardpointBlockEntity launcher))
             return "hardpoint must resolve to a loaded Radar Spear hardpoint in the selected Sable plot";
