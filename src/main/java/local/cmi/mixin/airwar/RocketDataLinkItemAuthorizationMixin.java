@@ -41,6 +41,9 @@ public abstract class RocketDataLinkItemAuthorizationMixin {
             InteractionResult result = original.call(context);
             AirWarNativeControls.finishToolUseOn(token, result);
             return result;
+        } catch (RuntimeException | Error failure) {
+            AirWarNativeControls.abortToolUseOn(token);
+            throw failure;
         } finally {
             AirWarNativeControls.popUseOn(previous);
         }

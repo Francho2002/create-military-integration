@@ -132,13 +132,18 @@ public final class SableOwnershipAdapterRegression {
                 "existing CBC and Warium neutralization permissions remain unchanged");
 
         String commands = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
+        String airWarControls = Files.readString(Path.of("src/main/java/local/cmi/core/AirWarNativeControls.java"));
         String combat = Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
         String adapter = Files.readString(Path.of("src/main/java/local/cmi/core/SableOwnershipAdapter.java"));
         String mounted = Files.readString(Path.of("src/main/java/local/cmi/core/MountedBlockReference.java"));
         check(!commands.contains("Commands.literal(\"shipowner\")"), "ownership assignment command is absent");
         check(!commands.contains("Commands.literal(\"claim\")") &&
-                        commands.contains("capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed)"),
-                "manual claim is absent and authenticated land placement remains the only automatic capture");
+                        commands.replaceAll("\\s+", "").contains(
+                                "NativeConfigurationService.capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,true)") &&
+                        airWarControls.replaceAll("\\s+", "").contains(
+                                "NativeConfigurationService.capturePlacedLandComponent(level,player,candidate.targetPosition(),candidate.expectedBlock(),candidate.controller(),true)") &&
+                        commands.contains("AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed)"),
+                "manual claim is absent and authenticated land placement captures Air War ownership only after event confirmation");
         check(combat.contains("SableCleanupApi.getOwner(level, subLevelId)") || adapter.contains("SableCleanupApi.getOwner(level, subLevelId)"),
                 "authority is queried directly from the Cleanup API with the current level and ID");
         check(mounted.contains("SableOwnershipAdapter.resolve(level, shipUuid)"), "mounted Sable block identity uses Cleanup API, not old block NBT");

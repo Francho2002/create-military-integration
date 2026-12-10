@@ -25,6 +25,7 @@ public final class AirWarNativeIntegrationRegression {
         antiAircraftPolicy();
         linkLifecyclePolicy();
         nativeControlConsistency();
+        placementLifecycle();
         optionalIntegrationStructure();
         System.out.println("Air War native integration regression passed: " + assertions + " assertions");
     }
@@ -165,11 +166,17 @@ public final class AirWarNativeIntegrationRegression {
                 "the five-minute idle session expires and still revokes on dimension or owner changes");
         check(AirWarNativeControlsPolicy.controllerSessionMatches(true, true, true, true, true, now + 1, now),
                 "a successful server operation renews the bounded session activity time");
-        check(AirWarNativeControlsPolicy.placementEventAccepted(true, true, false, true, true, true) &&
-                        !AirWarNativeControlsPolicy.placementEventAccepted(true, true, true, true, true, true) &&
-                        !AirWarNativeControlsPolicy.placementEventAccepted(true, false, false, true, true, true) &&
-                        !AirWarNativeControlsPolicy.placementEventAccepted(false, true, false, true, true, true),
-                "ownership capture requires final non-cancelled NeoForge placement, not merely an initial block write");
+        var engineA = new BlockPos(21, 70, -8);
+        var engineB = new BlockPos(22, 70, -8);
+        check(AirWarNativeControlsPolicy.placementLinksMatch(List.of(engineA, engineB), List.of(engineA, engineB),
+                        Set.of(engineA, engineB)) &&
+                        !AirWarNativeControlsPolicy.placementLinksMatch(List.of(engineA, engineB),
+                                List.of(engineA, engineB), Set.of(engineA)) &&
+                        !AirWarNativeControlsPolicy.placementLinksMatch(List.of(engineA, engineB),
+                                List.of(engineA, engineB), Set.of(engineA, new BlockPos(23, 70, -8))) &&
+                        !AirWarNativeControlsPolicy.placementLinksMatch(List.of(engineA, engineA),
+                                List.of(engineA, engineB), Set.of(engineA, engineB)),
+                "placement confirmation requires the current native endpoints to match the selected identity snapshot exactly");
 
         String controls = Files.readString(Path.of("src/main/java/local/cmi/core/AirWarNativeControls.java"));
         String controllerMixin = Files.readString(Path.of("src/main/java/local/cmi/mixin/airwar/RocketDataLinkControllerAuthorizationMixin.java"));
@@ -184,6 +191,101 @@ public final class AirWarNativeIntegrationRegression {
                         launcherMixin.contains("mayLaunchTarget") &&
                         main.contains("AirWarNativeControls.observePlacementEvent(event)"),
                 "production revalidates stored owners, filters shutdown endpoints, checks the native launch filter and observes final placement");
+    }
+
+    private static void placementLifecycle() throws Exception {
+        var lifecycle = new AirWarPlacementLifecycle<String>();
+        var controllerPosition = new BlockPos(4, 82, 9);
+        var endpointPosition = new BlockPos(100, 70, 100);
+        Object priorComponent = new Object();
+        Object placedComponent = new Object();
+        var key = new AirWarPlacementLifecycle.Key(OWNER, OVERWORLD.toString(), controllerPosition.asLong(),
+                "create_the_air_wars:rocket_data_link", List.of(endpointPosition.asLong()),
+                priorComponent, placedComponent);
+
+        check(!lifecycle.stage(key, 100, "write-only", true, false) && lifecycle.size() == 0,
+                "a successful placeBlock write alone cannot stage a placement before useOn returns successfully");
+        check(!lifecycle.stage(key, 100, "rejected-useOn", false, true) &&
+                        !lifecycle.stage(key, 100, "failed-block-write", false, false),
+                "failed block writes and non-accepted useOn results cannot create pending authority");
+        check(lifecycle.stage(key, 100, "candidate", true, true) && lifecycle.size() == 1,
+                "the production lifecycle stages a value-only candidate after both original returns succeed");
+
+        check(lifecycle.observe(OWNER, OVERWORLD.toString(), controllerPosition.asLong(),
+                        "create_the_air_wars:rocket_data_link", new Object(), 100) == null && lifecycle.size() == 1,
+                "a replacement controller cannot claim another component's pending placement");
+        var confirmation = lifecycle.observe(OWNER, OVERWORLD.toString(), controllerPosition.asLong(),
+                "create_the_air_wars:rocket_data_link", placedComponent, 100);
+        check(confirmation != null && lifecycle.size() == 1,
+                "the matching event emitted after useOn observes, but does not yet commit, the candidate");
+        check("candidate".equals(lifecycle.complete(confirmation, 101)) && lifecycle.size() == 0 &&
+                        lifecycle.complete(confirmation, 101) == null,
+                "deferred finalization consumes one exact confirmation once after event dispatch");
+
+        check(lifecycle.stage(key, 200, "cancelled", true, true), "a second independent placement can stage");
+        var cancelled = lifecycle.observe(OWNER, OVERWORLD.toString(), controllerPosition.asLong(),
+                "create_the_air_wars:rocket_data_link", placedComponent, 200);
+        check("cancelled".equals(lifecycle.cancel(cancelled)) && lifecycle.complete(cancelled, 201) == null,
+                "event cancellation and exception cleanup revoke the one-use confirmation");
+
+        check(lifecycle.stage(key, 300, "event-absent", true, true) &&
+                        lifecycle.expire(OWNER, 302) == null &&
+                        "event-absent".equals(lifecycle.expire(OWNER, 303)) && lifecycle.size() == 0,
+                "an eventless candidate expires after the bounded two-tick window");
+
+        check(lifecycle.stage(key, 400, "unload", true, true) &&
+                        lifecycle.removeIf(pending -> pending.dimension().equals(OVERWORLD.toString()) &&
+                                pending.relatedPositions().contains(endpointPosition.asLong())).equals(List.of("unload")) &&
+                        lifecycle.size() == 0,
+                "unloading either selected engine or controller invalidates the transient placement context");
+        check(lifecycle.stage(key, 450, "server-stop", true, true) &&
+                        lifecycle.clear().equals(List.of("server-stop")) && lifecycle.size() == 0,
+                "server shutdown clears any remaining one-use candidate");
+
+        var capped = new AirWarPlacementLifecycle<String>();
+        boolean fullAccepted = true;
+        for (int index = 0; index < AirWarPlacementLifecycle.MAX_PENDING; index++) {
+            UUID player = UUID.nameUUIDFromBytes(("player-" + index).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var candidateKey = new AirWarPlacementLifecycle.Key(player, OVERWORLD.toString(), index,
+                    "create_the_air_wars:rocket_data_link", List.of(), null, new Object());
+            fullAccepted &= capped.stage(candidateKey, 500, "bounded", true, true);
+        }
+        var overflowKey = new AirWarPlacementLifecycle.Key(UUID.nameUUIDFromBytes("overflow".getBytes(
+                java.nio.charset.StandardCharsets.UTF_8)), OVERWORLD.toString(), 1000,
+                "create_the_air_wars:rocket_data_link", List.of(), null, new Object());
+        check(fullAccepted && capped.size() == AirWarPlacementLifecycle.MAX_PENDING &&
+                        !capped.stage(overflowKey, 500, "overflow", true, true),
+                "the pending registry enforces its hard size bound rather than relying on eventual expiry");
+
+        String controls = Files.readString(Path.of("src/main/java/local/cmi/core/AirWarNativeControls.java"));
+        String integration = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
+        String itemMixin = Files.readString(Path.of("src/main/java/local/cmi/mixin/airwar/RocketDataLinkItemAuthorizationMixin.java"));
+        int finishStart = controls.indexOf("public static void finishPlaceBlock(");
+        int finishEnd = controls.indexOf("private static boolean isDataLinkBlock(", finishStart);
+        String provisional = finishStart >= 0 && finishEnd > finishStart
+                ? controls.substring(finishStart, finishEnd) : "";
+        int resultGateAt = provisional.indexOf("if (!placed ||");
+        int nativeSnapshotAt = provisional.indexOf("List<BlockPos> nativePositions =", resultGateAt);
+        String failedWriteGate = resultGateAt >= 0 && nativeSnapshotAt > resultGateAt
+                ? provisional.substring(resultGateAt, nativeSnapshotAt) : "";
+        int discardStart = controls.indexOf("private static void discardProvisionalPlacement(");
+        int discardEnd = controls.indexOf("private static boolean allSelectedEndpointsCurrentOrEmpty(", discardStart);
+        String discardMethod = discardStart >= 0 && discardEnd > discardStart
+                ? controls.substring(discardStart, discardEnd) : "";
+        check(!failedWriteGate.isEmpty() && !failedWriteGate.contains("clearNativeLinks") &&
+                        discardMethod.contains("candidate.controller() == candidate.previousComponent()") &&
+                        discardMethod.contains("level.getBlockEntity(position) != candidate.controller()"),
+                "a failed initial write cannot clear a pre-existing/replacement component; cleanup is bound to the exact new instance");
+        check(provisional.contains("placementCandidate = new PlacementCandidate") &&
+                        !provisional.contains("capturePlacedLandComponent") &&
+                        !provisional.contains("writeSelectedPlacementLinks") &&
+                        controls.contains("PENDING_PLACEMENTS.stage") &&
+                        controls.contains("PENDING_PLACEMENTS.complete") &&
+                        controls.contains("for (PlacementCandidate candidate : PENDING_PLACEMENTS.clear())") &&
+                        integration.contains("AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed)") &&
+                        integration.contains("!AirWarNativeControls.isDataLinkController(expectedInstance)") &&
+                        itemMixin.contains("AirWarNativeControls.finishToolUseOn(token, result)"),
+                "production keeps provisional placement non-authorizing and commits only after useOn, the later event, and deferred validation");
     }
 
     private static void optionalIntegrationStructure() throws Exception {

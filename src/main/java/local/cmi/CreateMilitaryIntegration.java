@@ -80,20 +80,49 @@ public final class CreateMilitaryIntegration {
         if(level.getServer().isSameThread())invalidate.run();else level.getServer().execute(invalidate);
     }
     private void componentPlaced(BlockEvent.EntityPlaceEvent event){
-        AirWarNativeControls.observePlacementEvent(event);
-        if(!(event.getLevel() instanceof ServerLevel level)||!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer placer))return;
-        if(event.isCanceled())return;
-        var pos=event.getPos();
+        var confirmation=AirWarNativeControls.observePlacementEvent(event);
+        if(!(event.getLevel() instanceof ServerLevel level)||!(event.getEntity() instanceof net.minecraft.server.level.ServerPlayer placer)){
+            AirWarNativeControls.rejectPlacement(confirmation);
+            return;
+        }
+        if(event.isCanceled()){
+            AirWarNativeControls.rejectPlacement(confirmation);
+            return;
+        }
+        var pos=event.getPos().immutable();
         var expectedBlock=event.getPlacedBlock().getBlock();
+        if(!level.hasChunkAt(pos)){
+            AirWarNativeControls.rejectPlacement(confirmation);
+            return;
+        }
         var expectedInstance=level.getBlockEntity(pos);
-        if(expectedInstance==null)return;
-        // Wait until all placement listeners have had a chance to cancel or replace the block.
+        if(expectedInstance==null){
+            AirWarNativeControls.rejectPlacement(confirmation);
+            return;
+        }
+        // The event may still be cancelled or the block replaced by a later listener; finalize next tick.
         var server=level.getServer();
-        server.tell(new net.minecraft.server.TickTask(server.getTickCount()+1,()->{
-            boolean committed=!event.isCanceled();
-            if(NativeConfigurationService.capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed))
-                AirWarNativeControls.initializePlacedIdentity(expectedInstance,placer.getUUID());
-        }));
+        try{
+            server.tell(new net.minecraft.server.TickTask(server.getTickCount()+1,()->{
+                try{
+                    boolean committed=!event.isCanceled()&&level.hasChunkAt(pos)&&level.getBlockEntity(pos)==expectedInstance&&
+                            level.getBlockState(pos).getBlock()==expectedBlock;
+                    if(confirmation!=null){
+                        AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed);
+                    }else if(committed&&!AirWarNativeControls.isDataLinkController(expectedInstance)&&
+                            NativeConfigurationService.capturePlacedLandComponent(
+                            level,placer,pos,expectedBlock,expectedInstance,true)){
+                        AirWarNativeControls.initializePlacedIdentity(expectedInstance,placer.getUUID());
+                    }
+                }catch(RuntimeException|Error failure){
+                    AirWarNativeControls.rejectPlacement(confirmation);
+                    throw failure;
+                }
+            }));
+        }catch(RuntimeException|Error failure){
+            AirWarNativeControls.rejectPlacement(confirmation);
+            throw failure;
+        }
     }
     private void commands(RegisterCommandsEvent event){registerCommands(event.getDispatcher());}
     static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher){

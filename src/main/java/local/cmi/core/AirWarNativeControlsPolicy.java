@@ -100,10 +100,20 @@ public final class AirWarNativeControlsPolicy {
         return chunkAlreadyLoaded && linkRecordCurrent;
     }
 
-    public static boolean placementEventAccepted(boolean itemReportedSuccess, boolean eventObserved,
-                                                 boolean eventCancelled, boolean exactPlayer,
-                                                 boolean exactPosition, boolean exactBlock) {
-        return itemReportedSuccess && eventObserved && !eventCancelled && exactPlayer && exactPosition && exactBlock;
+    /** Native provisional links must remain a one-to-one match with the selected endpoint snapshot. */
+    public static boolean placementLinksMatch(List<BlockPos> currentNativePositions,
+                                              List<BlockPos> expectedNativePositions,
+                                              Set<BlockPos> selectedPositions) {
+        if (currentNativePositions == null || expectedNativePositions == null || selectedPositions == null ||
+                currentNativePositions.size() > MAX_LINKED_ENGINES ||
+                expectedNativePositions.size() > MAX_LINKED_ENGINES) return false;
+        Set<BlockPos> current = new HashSet<>();
+        Set<BlockPos> expected = new HashSet<>();
+        for (BlockPos position : currentNativePositions)
+            if (position == null || !current.add(position.immutable())) return false;
+        for (BlockPos position : expectedNativePositions)
+            if (position == null || !expected.add(position.immutable())) return false;
+        return current.equals(expected) && selectedCoordinatesMatch(expectedNativePositions, selectedPositions);
     }
 
     /** The controller's native coordinate list is not authority without matching identities at both ends. */

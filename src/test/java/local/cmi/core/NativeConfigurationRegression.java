@@ -205,15 +205,26 @@ public final class NativeConfigurationRegression {
         String combat = Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
         String nativeService = Files.readString(Path.of("src/main/java/local/cmi/core/NativeConfigurationService.java"));
         String integration = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
+        String airWarControls = Files.readString(Path.of("src/main/java/local/cmi/core/AirWarNativeControls.java"));
         check(!combat.contains("legacyClaim(") && combat.contains("LandComponentOwnership.resolve(level.getBlockEntity(pos))") &&
                         !nativeService.contains("legacyClaim("),
                 "combat and configuration production paths share current-component identity and ignore coordinate records");
-        check(integration.contains("new net.minecraft.server.TickTask(server.getTickCount()+1") && integration.contains("!event.isCanceled()") &&
-                        integration.contains("capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed)"),
-                "placement ownership is captured after event completion and cancellation is rechecked");
-        check(!integration.contains("Commands.literal(\"claim\")") &&
-                        integration.contains("capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,committed)"),
-                "claim command is retired and authenticated placement capture remains active");
+        String placementIntegration = integration.replaceAll("\\s+", "");
+        int observedEventAt = placementIntegration.indexOf("AirWarNativeControls.observePlacementEvent(event);");
+        int deferredCheckAt = placementIntegration.indexOf("server.tell(newnet.minecraft.server.TickTask(server.getTickCount()+1,()->{", observedEventAt);
+        int cancellationCheckAt = placementIntegration.indexOf("!event.isCanceled()", deferredCheckAt);
+        int genericCaptureAt = placementIntegration.indexOf(
+                "NativeConfigurationService.capturePlacedLandComponent(level,placer,pos,expectedBlock,expectedInstance,true)",
+                deferredCheckAt);
+        check(observedEventAt >= 0 && deferredCheckAt > observedEventAt && cancellationCheckAt > deferredCheckAt &&
+                        genericCaptureAt > deferredCheckAt && placementIntegration.contains(
+                        "AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed);") &&
+                        placementIntegration.contains("elseif(committed&&!AirWarNativeControls.isDataLinkController(expectedInstance)&&"),
+                "placement event is observed after useOn and ownership confirmation is deferred until cancellation can be rechecked");
+        check(!integration.contains("Commands.literal(\"claim\")") && airWarControls.replaceAll("\\s+", "").contains(
+                        "NativeConfigurationService.capturePlacedLandComponent(level,player,candidate.targetPosition(),candidate.expectedBlock(),candidate.controller(),true)") &&
+                        placementIntegration.contains("AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed);"),
+                "claim command is retired and authenticated placement capture waits for Air War confirmation");
 
         System.out.println("Native configuration regression passed: " + assertions + " deterministic assertions");
     }

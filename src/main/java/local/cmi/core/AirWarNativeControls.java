@@ -45,6 +45,8 @@ public final class AirWarNativeControls {
 
     private static final Map<UUID, SelectionSession> SELECTIONS = new HashMap<>();
     private static final Map<UUID, ControllerSession> CONTROLLERS = new HashMap<>();
+    private static final AirWarPlacementLifecycle<PlacementCandidate> PENDING_PLACEMENTS =
+            new AirWarPlacementLifecycle<>();
     private static final ThreadLocal<UseOnToken> ACTIVE_USE = new ThreadLocal<>();
     private static final ThreadLocal<PlacementScope> ACTIVE_PLACEMENT = new ThreadLocal<>();
     private static final ThreadLocal<ServerPlayer> PACKET_PLAYER = new ThreadLocal<>();
@@ -76,6 +78,7 @@ public final class AirWarNativeControls {
         private final UUID owner;
         private final Map<BlockPos, Endpoint> selected;
         private final boolean allowed;
+        private PlacementCandidate placementCandidate;
 
         private UseOnToken(UseMode mode, ServerLevel level, ServerPlayer player, ItemStack stack,
                            InteractionHand hand, BlockPos clickedPosition, Endpoint selectedEngine,
@@ -114,6 +117,16 @@ public final class AirWarNativeControls {
         }
     }
 
+    public static final class PlacementConfirmation {
+        private final AirWarPlacementLifecycle.Confirmation<PlacementCandidate> token;
+        private final ServerLevel level;
+        private PlacementConfirmation(AirWarPlacementLifecycle.Confirmation<PlacementCandidate> token,
+                                      ServerLevel level) {
+            this.token = token;
+            this.level = level;
+        }
+    }
+
     public record AddPermit(BlockEntity controller, BlockEntity engine, Endpoint endpoint,
                             UUID owner, boolean placement, boolean alreadyLinked) {}
     public record AddRollbackToken(AddPermit previous) {}
@@ -122,12 +135,21 @@ public final class AirWarNativeControls {
     private record LinkIdentity(ResourceLocation dimension, BlockPos position, UUID engineId,
                                 UUID owner, UUID controllerId) {}
     private record LinkRead(boolean valid, Map<BlockPos, LinkIdentity> links) {}
+    private record PlacementCandidate(ServerLevel level, ServerPlayer player, BlockPos targetPosition,
+                                      BlockEntity previousComponent,
+                                      BlockEntity controller, net.minecraft.world.level.block.Block expectedBlock,
+                                      Map<BlockPos, Endpoint> selected, List<BlockPos> nativePositions) {
+        private PlacementCandidate {
+            targetPosition = targetPosition.immutable();
+            selected = Map.copyOf(selected);
+            nativePositions = nativePositions.stream().map(BlockPos::immutable).toList();
+        }
+    }
     private static final class PlacementScope {
         private final UseOnToken use;
         private final BlockPos targetPosition;
         private final BlockEntity previousComponent;
         private final net.minecraft.world.level.block.Block expectedBlock;
-        private net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent event;
 
         private PlacementScope(UseOnToken use, BlockPos targetPosition, BlockEntity previousComponent,
                                net.minecraft.world.level.block.Block expectedBlock) {
@@ -140,6 +162,7 @@ public final class AirWarNativeControls {
         private UseOnToken use() { return use; }
         private BlockPos targetPosition() { return targetPosition; }
         private BlockEntity previousComponent() { return previousComponent; }
+        private net.minecraft.world.level.block.Block expectedBlock() { return expectedBlock; }
     }
     private record ControllerSession(ResourceLocation dimension, BlockPos position, UUID componentId,
                                      UUID owner, long lastActivityTick) {}
@@ -219,14 +242,82 @@ public final class AirWarNativeControls {
         return isAirWarComponent(component) && ensureComponentIdentity(component, placer) != null;
     }
 
-    /** Retains the actual NeoForge event until the original item placement call has fully returned. */
-    public static void observePlacementEvent(net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent event) {
-        PlacementScope scope = ACTIVE_PLACEMENT.get();
-        if (scope == null || event == null || scope.use() == null ||
-                event.getLevel() != scope.use().level || !event.getPos().equals(scope.targetPosition()) ||
-                event.getEntity() != scope.use().player || event.getPlacedBlock().getBlock() != scope.expectedBlock)
-            return;
-        scope.event = event;
+    /** Correlates the event emitted after useOn has returned with its provisional, non-authorizing candidate. */
+    public static PlacementConfirmation observePlacementEvent(
+            net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent event) {
+        if (event == null || !(event.getLevel() instanceof ServerLevel level) ||
+                !(event.getEntity() instanceof ServerPlayer player) || !serverThread(level) ||
+                !level.hasChunkAt(event.getPos())) return null;
+        var blockKey = BuiltInRegistries.BLOCK.getKey(event.getPlacedBlock().getBlock());
+        BlockEntity component = level.getBlockEntity(event.getPos());
+        if (blockKey == null || component == null) return null;
+        var confirmation = PENDING_PLACEMENTS.observe(player.getUUID(), level.dimension().location().toString(),
+                event.getPos().asLong(), blockKey.toString(), component, serverTick(level));
+        return confirmation == null ? null : new PlacementConfirmation(confirmation, level);
+    }
+
+    /** Cancel a correlated event without persisting ownership or link metadata. */
+    public static void rejectPlacement(PlacementConfirmation confirmation) {
+        if (confirmation == null) return;
+        discardProvisionalPlacement(PENDING_PLACEMENTS.cancel(confirmation.token));
+    }
+
+    /** Finalize only after event dispatch has completed and the caller rechecked the exact world instance. */
+    public static boolean confirmPlacement(PlacementConfirmation confirmation,
+            net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent event,
+            BlockEntity expectedInstance, boolean finalWorldAccepted) {
+        if (confirmation == null) return false;
+        PlacementCandidate candidate = confirmationTick(confirmation);
+        if (candidate == null) return false;
+        boolean success = false;
+        try {
+            ServerLevel level = candidate.level();
+            ServerPlayer player = candidate.player();
+            if (event == null || level == null || player == null || !serverThread(level) ||
+                    !finalWorldAccepted || event.isCanceled() || event.getLevel() != level ||
+                    event.getEntity() != player || !event.getPos().equals(candidate.targetPosition()) ||
+                    event.getPlacedBlock().getBlock() != candidate.expectedBlock() ||
+                    expectedInstance != candidate.controller() || candidate.controller() == candidate.previousComponent() ||
+                    !authenticated(level, player) || !level.hasChunkAt(candidate.targetPosition()) ||
+                    currentDataLinkAt(level, candidate.targetPosition()) != candidate.controller() ||
+                    candidate.controller().getBlockState().getBlock() != candidate.expectedBlock() ||
+                    !(candidate.controller() instanceof AirWarRocketDataLinkAccess access) ||
+                    !AirWarNativeControlsPolicy.placementLinksMatch(access.cmi$linkedEngines(),
+                            candidate.nativePositions(), candidate.selected().keySet()) ||
+                    !allSelectedEndpointsCurrentOrEmpty(level, candidate.selected(), access.cmi$linkedEngines(),
+                            player.getUUID())) return false;
+
+            if (!NativeConfigurationService.capturePlacedLandComponent(level, player,
+                    candidate.targetPosition(), candidate.expectedBlock(), candidate.controller(), true)) return false;
+            if (!initializePlacedIdentity(candidate.controller(), player.getUUID())) return false;
+            UUID owner = currentOwner(level, candidate.controller());
+            UUID controllerId = ensureComponentIdentity(candidate.controller(), owner);
+            if (owner == null || !owner.equals(player.getUUID()) || controllerId == null) return false;
+
+            if (candidate.selected().isEmpty()) {
+                success = access.cmi$linkedEngines().isEmpty();
+                return success;
+            }
+            success = writeSelectedPlacementLinks(candidate.controller(), candidate.selected(), owner, controllerId);
+            return success;
+        } finally {
+            if (!success) discardProvisionalPlacement(candidate);
+            if (candidate.player() != null) clearSelection(candidate.player().getUUID());
+        }
+    }
+
+    private static PlacementCandidate confirmationTick(PlacementConfirmation confirmation) {
+        if (confirmation == null || confirmation.token == null) return null;
+        if (confirmation.level == null || !serverThread(confirmation.level)) {
+            discardProvisionalPlacement(PENDING_PLACEMENTS.cancel(confirmation.token));
+            return null;
+        }
+        long tick = serverTick(confirmation.level);
+        if (!PENDING_PLACEMENTS.isActive(confirmation.token, tick)) {
+            discardProvisionalPlacement(PENDING_PLACEMENTS.cancel(confirmation.token));
+            return null;
+        }
+        return PENDING_PLACEMENTS.complete(confirmation.token, tick);
     }
 
     /** Exact component, owner, dimension, range, and current instance are checked by the shared service. */
@@ -424,6 +515,21 @@ public final class AirWarNativeControls {
     public static void finishToolUseOn(UseOnToken token, InteractionResult result) {
         if (token == null || token.bypass() || token.player == null || token.stack == null) return;
         UUID playerId = token.player.getUUID();
+        if (token.mode == UseMode.PLACE && token.placementCandidate != null) {
+            PlacementCandidate candidate = token.placementCandidate;
+            boolean useOnAccepted = result != null && result.consumesAction();
+            boolean currentCandidate = useOnAccepted && authenticated(candidate.level(), candidate.player()) &&
+                    candidate.level().hasChunkAt(candidate.targetPosition()) &&
+                    currentDataLinkAt(candidate.level(), candidate.targetPosition()) == candidate.controller() &&
+                    candidate.controller() != candidate.previousComponent();
+            var key = placementKey(candidate);
+            boolean staged = key != null && PENDING_PLACEMENTS.stage(key, serverTick(candidate.level()),
+                    candidate, true, currentCandidate);
+            if (!staged) {
+                discardProvisionalPlacement(candidate);
+                token.placementCandidate = null;
+            }
+        }
         if (token.mode == UseMode.CLEANUP) {
             clearSelection(playerId);
             return;
@@ -459,6 +565,16 @@ public final class AirWarNativeControls {
                 if (session != null) session.lastUsedTick = serverTick(token.level);
             }
         }
+        if (token.mode == UseMode.PLACE) token.placementCandidate = null;
+    }
+
+    /** Clear a placement candidate if the wrapped item operation throws before returning to NeoForge. */
+    public static void abortToolUseOn(UseOnToken token) {
+        if (token == null || token.player == null || token.placementCandidate == null) return;
+        PlacementCandidate candidate = token.placementCandidate;
+        token.placementCandidate = null;
+        PlacementCandidate removed = PENDING_PLACEMENTS.remove(token.player.getUUID(), candidate);
+        discardProvisionalPlacement(removed == null ? candidate : removed);
     }
 
     private static void putSelection(UseOnToken token, Map<BlockPos, Endpoint> endpoints) {
@@ -495,40 +611,23 @@ public final class AirWarNativeControls {
         try {
             if (token.scope == null || context == null || state == null ||
                     !(context.getLevel() instanceof ServerLevel level) || token.use == null) return;
-            var placeEvent = token.scope.event;
-            boolean accepted = AirWarNativeControlsPolicy.placementEventAccepted(placed, placeEvent != null,
-                    placeEvent != null && placeEvent.isCanceled(),
-                    placeEvent != null && placeEvent.getLevel() == level && placeEvent.getEntity() == token.use.player,
-                    placeEvent != null && placeEvent.getPos().equals(token.scope.targetPosition()),
-                    placeEvent != null && placeEvent.getPlacedBlock().getBlock() == token.scope.expectedBlock);
             BlockEntity controller = currentDataLinkAt(level, token.scope.targetPosition());
-            if (!accepted) {
-                if (controller != null && controller != token.scope.previousComponent() &&
-                        controller.getBlockPos().equals(token.scope.targetPosition())) clearNativeLinks(controller);
-                return;
-            }
-            if (controller == null || token.use.player == null || !authenticated(level, token.use.player) ||
-                    !AirWarNativeControlsPolicy.placementTargetMatches(placed,
-                            controller.getBlockPos().equals(token.scope.targetPosition()),
-                            controller == token.scope.previousComponent())) return;
-            if (!NativeConfigurationService.capturePlacedLandComponent(level, token.use.player, controller.getBlockPos(),
-                    controller.getBlockState().getBlock(), controller, true)) {
+            if (!placed || controller == null || controller == token.scope.previousComponent() ||
+                    !AirWarNativeControlsPolicy.placementTargetMatches(true,
+                            controller.getBlockPos().equals(token.scope.targetPosition()), false) ||
+                    controller.getBlockState().getBlock() != token.scope.expectedBlock() ||
+                    !(controller instanceof AirWarRocketDataLinkAccess access)) return;
+            List<BlockPos> nativePositions = List.copyOf(access.cmi$linkedEngines());
+            if (!AirWarNativeControlsPolicy.placementLinksMatch(nativePositions, nativePositions,
+                    token.use.selected.keySet())) {
                 clearNativeLinks(controller);
                 return;
             }
-            UUID owner = currentOwner(level, controller);
-            UUID controllerId = ensureComponentIdentity(controller, owner);
-            if (owner == null || controllerId == null) {
-                clearNativeLinks(controller);
-                return;
-            }
-            if (token.use.selected.isEmpty() ||
-                    !writeSelectedPlacementLinks(controller, token.use.selected, owner, controllerId))
-                clearNativeLinks(controller);
+            token.use.placementCandidate = new PlacementCandidate(level, token.use.player, token.scope.targetPosition(),
+                    token.scope.previousComponent(), controller, token.scope.expectedBlock(), token.use.selected,
+                    nativePositions);
         } finally {
             if (token.previous == null) ACTIVE_PLACEMENT.remove(); else ACTIVE_PLACEMENT.set(token.previous);
-            if (token.use != null && token.use.player != null && token.use.stack != null &&
-                    readNativeSelection(token.use.stack).positions().isEmpty()) clearSelection(token.use.player.getUUID());
         }
     }
 
@@ -718,8 +817,11 @@ public final class AirWarNativeControls {
     }
 
     public static void onPlayerLogout(ServerPlayer player) {
-        if (player != null) clearSelection(player.getUUID());
-        if (player != null) CONTROLLERS.remove(player.getUUID());
+        if (player != null) {
+            clearSelection(player.getUUID());
+            CONTROLLERS.remove(player.getUUID());
+            discardPendingPlacements(key -> key.player().equals(player.getUUID()));
+        }
     }
 
     public static void onPlayerDimensionChanged(ServerPlayer player) {
@@ -730,6 +832,7 @@ public final class AirWarNativeControls {
     public static void tickPlayer(net.neoforged.neoforge.event.tick.PlayerTickEvent.Post event) {
         if (event == null || !(event.getEntity() instanceof ServerPlayer player) ||
                 !(player.level() instanceof ServerLevel level) || !serverThread(level)) return;
+        discardProvisionalPlacement(PENDING_PLACEMENTS.expire(player.getUUID(), serverTick(level)));
         SelectionSession session = SELECTIONS.get(player.getUUID());
         if (session == null) return;
         boolean sameHeldStack = player.getItemInHand(session.hand) == session.stack &&
@@ -741,6 +844,14 @@ public final class AirWarNativeControls {
 
     public static void onChunkUnload(ServerLevel level, net.minecraft.world.level.ChunkPos chunk) {
         if (level == null || chunk == null) return;
+        String dimension = level.dimension().location().toString();
+        discardPendingPlacements(key -> {
+            if (!key.dimension().equals(dimension)) return false;
+            if (new net.minecraft.world.level.ChunkPos(BlockPos.of(key.position())).equals(chunk)) return true;
+            for (long packed : key.relatedPositions())
+                if (new net.minecraft.world.level.ChunkPos(BlockPos.of(packed)).equals(chunk)) return true;
+            return false;
+        });
         SELECTIONS.entrySet().removeIf(entry -> {
             SelectionSession session = entry.getValue();
             boolean matches = session.dimension.equals(level.dimension().location()) &&
@@ -754,6 +865,8 @@ public final class AirWarNativeControls {
 
     public static void onLevelUnload(ServerLevel level) {
         if (level == null) return;
+        String dimension = level.dimension().location().toString();
+        discardPendingPlacements(key -> key.dimension().equals(dimension));
         SELECTIONS.entrySet().removeIf(entry -> {
             SelectionSession session = entry.getValue();
             boolean matches = session.dimension.equals(level.dimension().location());
@@ -767,6 +880,8 @@ public final class AirWarNativeControls {
         for (SelectionSession session : SELECTIONS.values()) clearNativeSelection(session.stack);
         SELECTIONS.clear();
         CONTROLLERS.clear();
+        for (PlacementCandidate candidate : PENDING_PLACEMENTS.clear())
+            discardProvisionalPlacement(candidate);
         ACTIVE_USE.remove();
         ACTIVE_PLACEMENT.remove();
         PACKET_PLAYER.remove();
@@ -811,6 +926,37 @@ public final class AirWarNativeControls {
                     endpoint.componentId(), owner, controllerId));
         }
         return writeLinkRecords(controller, entries);
+    }
+
+    private static AirWarPlacementLifecycle.Key placementKey(PlacementCandidate candidate) {
+        if (candidate == null || candidate.level() == null || candidate.player() == null) return null;
+        ResourceLocation blockId = BuiltInRegistries.BLOCK.getKey(candidate.expectedBlock());
+        return blockId == null ? null : new AirWarPlacementLifecycle.Key(candidate.player().getUUID(),
+                candidate.level().dimension().location().toString(), candidate.targetPosition().asLong(),
+                blockId.toString(), candidate.selected().keySet().stream().map(BlockPos::asLong).toList(),
+                candidate.previousComponent(), candidate.controller());
+    }
+
+    private static void discardProvisionalPlacement(PlacementCandidate candidate) {
+        if (candidate == null || candidate.level() == null || !serverThread(candidate.level())) return;
+        ServerLevel level = candidate.level();
+        BlockPos position = candidate.targetPosition();
+        if (candidate.controller() == candidate.previousComponent() || !level.hasChunkAt(position) ||
+                level.getBlockEntity(position) != candidate.controller() ||
+                candidate.controller().getBlockState().getBlock() != candidate.expectedBlock()) return;
+        clearNativeLinks(candidate.controller());
+    }
+
+    private static boolean allSelectedEndpointsCurrentOrEmpty(ServerLevel level,
+            Map<BlockPos, Endpoint> selected, List<BlockPos> nativePositions, UUID owner) {
+        if (selected == null || nativePositions == null || selected.size() > AirWarNativeControlsPolicy.MAX_LINKED_ENGINES ||
+                !AirWarNativeControlsPolicy.selectedCoordinatesMatch(nativePositions, selected.keySet())) return false;
+        return selected.isEmpty() || allSelectedEndpointsCurrent(level, selected, owner);
+    }
+
+    private static void discardPendingPlacements(java.util.function.Predicate<AirWarPlacementLifecycle.Key> predicate) {
+        for (PlacementCandidate candidate : PENDING_PLACEMENTS.removeIf(predicate))
+            discardProvisionalPlacement(candidate);
     }
 
     private static boolean recordLink(BlockEntity controller, Endpoint endpoint, UUID owner) {
