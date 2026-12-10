@@ -17,7 +17,11 @@ public final class CmiData extends SavedData {
     }
     public Actor legacyClaim(BlockPos pos) { return legacyClaims.get(pos.asLong()); }
     public Map<Long, Actor> legacyClaims() { return Map.copyOf(legacyClaims); }
+    /** Historical manual signature only; this is not current thermal evidence for a Sable sublevel. */
+    @Deprecated(forRemoval = false)
     public boolean hot(UUID id) { return hotShips.contains(id); }
+    /** Historical manual signature only; preserved for compatibility and never used as active evidence. */
+    @Deprecated(forRemoval = false)
     public void hot(UUID id, boolean value) { if(value) hotShips.add(id); else hotShips.remove(id); setDirty(); }
     private static CompoundTag actor(Actor a) { var t=new CompoundTag(); if(a.owner()!=null)t.putUUID("owner",a.owner()); t.putString("iff",a.iff()==null?"":a.iff()); if(a.platform()!=null)t.putUUID("platform",a.platform()); return t; }
     private static Actor actor(CompoundTag t) { return new Actor(t.hasUUID("owner")?t.getUUID("owner"):null,t.getString("iff"),t.hasUUID("platform")?t.getUUID("platform"):null); }

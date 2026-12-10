@@ -17,7 +17,6 @@ import local.cmi.core.NeutralizationPolicy;
 import local.cmi.core.OperationalCore;
 import local.cmi.core.Relation;
 import local.cmi.core.TargetId;
-import local.cmi.DiplomacyCommandTestAccess;
 import local.cmi.client.diplomacy.DiplomacyUiTestAccess;
 import local.cmi.diplomacy.network.FtbDiplomacyPayloads;
 import net.minecraft.nbt.CompoundTag;
@@ -300,9 +299,10 @@ public final class FtbDiplomacyIntegrationRegression {
                 "unknown wire operation IDs are rejected");
         check(FtbDiplomacyService.MAX_VISIBLE_TEAMS == 256,
                 "server response team list has a strict bounded size");
-        var cmiRoot = DiplomacyCommandTestAccess.registeredCommands().getRoot().getChild("cmi");
-        check(cmiRoot != null && cmiRoot.getChild("hostile") == null && cmiRoot.getChild("hostileuuid") == null,
-                "the production-registered Brigadier dispatcher omits both legacy hostility commands");
+        String modBootstrap = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
+        check(!modBootstrap.contains("RegisterCommandsEvent") && !modBootstrap.contains("Commands.literal(") &&
+                        !modBootstrap.contains("CommandDispatcher<") && !modBootstrap.contains("dispatcher.register("),
+                "the production mod bootstrap registers no legacy or replacement CMI command");
         String adapterSource = Files.readString(Path.of("src/main/java/local/cmi/diplomacy/FtbDiplomacyAdapter.java"));
         check(adapterSource.contains("getTeamForPlayerID(owner)") && !adapterSource.contains("getPlayerTeamForPlayerID") &&
                         adapterSource.contains("assessPair") && adapterSource.contains("getTeamByID"),

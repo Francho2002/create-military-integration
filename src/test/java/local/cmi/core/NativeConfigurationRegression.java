@@ -2,11 +2,7 @@ package local.cmi.core;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -163,14 +159,30 @@ public final class NativeConfigurationRegression {
                 "the same persisted component identity resolves again after reload");
         check(!LandComponentOwnership.resolveWorld(true, false, null, "", new CompoundTag()).confirmed(),
                 "a moved component without provable identity stays blocked instead of inheriting by position");
-        String source = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
-        Set<String> commands = new HashSet<>();
-        Pattern pattern = Pattern.compile("Commands\\.literal\\(\\\"([^\\\"]+)\\\"\\)");
-        Matcher matcher = pattern.matcher(source);
-        while (matcher.find()) commands.add(matcher.group(1));
-        check(commands.equals(Set.of("cmi", "heat")) &&
+        UUID historicalThermalId = UUID.fromString("ecfdc53a-14b8-4e4b-b36e-a01bb9aa9ae1");
+        ListTag historicalHot = new ListTag();
+        historicalHot.add(net.minecraft.nbt.StringTag.valueOf(historicalThermalId.toString()));
+        CompoundTag historicalThermalRoot = new CompoundTag();
+        historicalThermalRoot.put("hot", historicalHot);
+        CmiData historicalThermal = CmiData.load(historicalThermalRoot, null);
+        check(historicalThermal.hot(historicalThermalId),
+                "retired thermal flags remain readable as historical data");
+        CompoundTag resavedThermal = historicalThermal.save(new CompoundTag(), null);
+        check(resavedThermal.getList("hot", net.minecraft.nbt.Tag.TAG_STRING).size() == 1 &&
+                        historicalThermalId.toString().equals(resavedThermal.getList("hot", net.minecraft.nbt.Tag.TAG_STRING).getString(0)),
+                "retiring the command preserves the original hot NBT list without destructive migration");
+        MilitaryContact sableContact = MilitaryContact.sableSublevel(historicalThermalId,
+                new net.minecraft.world.phys.Vec3(1, 70, 1), net.minecraft.world.phys.Vec3.ZERO,
+                new net.minecraft.world.phys.AABB(0, 69, 0, 2, 72, 2), OWNER, 10L);
+        check(sableContact.id().kind() == TargetId.Kind.SABLE && !sableContact.hot() &&
+                        sableContact.thermalEvidence() == MilitaryContact.ThermalEvidence.UNKNOWN,
+                "Sable platform contacts expose unknown thermal evidence despite historical hot records");
+        check(!hasCommandRegistration(Path.of("src/main/java/local/cmi")) &&
                         !Files.exists(Path.of("src/main/java/local/cmi/MountedSystemCommands.java")),
-                "only the explicitly transitional thermal command remains registered");
+                "no CMI Brigadier command is registered in any production source");
+        String shipContacts = Files.readString(Path.of("src/main/java/local/cmi/core/CombatServices.java"));
+        check(shipContacts.contains("MilitaryContact.sableSublevel(") && !shipContacts.contains("CmiData.get(l).hot(id)"),
+                "the production Sable contact path no longer treats the historical flag as active evidence");
         BlockPos historicalPosition = new BlockPos(7, 71, 11);
         CompoundTag legacyRoot = new CompoundTag();
         CompoundTag legacyClaim = new CompoundTag();
@@ -231,6 +243,17 @@ public final class NativeConfigurationRegression {
                 "claim command is retired and authenticated placement capture waits for Air War confirmation");
 
         System.out.println("Native configuration regression passed: " + assertions + " deterministic assertions");
+    }
+
+    private static boolean hasCommandRegistration(Path root) throws Exception {
+        try (var paths = Files.walk(root)) {
+            for (Path path : paths.filter(candidate -> candidate.toString().endsWith(".java")).toList()) {
+                String source = Files.readString(path);
+                if (source.contains("RegisterCommandsEvent") || source.contains("Commands.literal(") ||
+                        source.contains("CommandDispatcher<") || source.contains("dispatcher.register(")) return true;
+            }
+        }
+        return false;
     }
 
     private static NativeConfigurationService.Denial decide(boolean thread, boolean authenticated, boolean dimension,

@@ -2,12 +2,8 @@ package local.cmi.core;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
@@ -154,14 +150,11 @@ public final class NativeControlsIntegrationRegression {
 
         String integration = Files.readString(Path.of("src/main/java/local/cmi/CreateMilitaryIntegration.java"));
         String mounted = Path.of("src/main/java/local/cmi/MountedSystemCommands.java").toString();
-        Set<String> commandNames = new HashSet<>();
-        Pattern pattern = Pattern.compile("Commands\\.literal\\(\"([^\"]+)\"\\)");
-        Matcher matcher = pattern.matcher(integration);
-        while (matcher.find()) commandNames.add(matcher.group(1));
-        check(commandNames.equals(Set.of("cmi", "heat")) && !Files.exists(Path.of(mounted)) &&
-                        !integration.contains("Commands.literal(\"interceptor\")") &&
+        check(!integration.contains("RegisterCommandsEvent") && !integration.contains("Commands.literal(") &&
+                        !integration.contains("CommandDispatcher<") && !integration.contains("dispatcher.register(") &&
+                        !Files.exists(Path.of(mounted)) &&
                         !integration.contains("allowLegacyInterceptorCommand"),
-                "diagnostic commands and the replaced interceptor command are retired; heat is the sole temporary command");
+                "CMI registers no commands and has no hidden Brigadier interceptor path");
         System.out.println("Native controls integration regression passed: " + assertions + " deterministic assertions");
     }
 

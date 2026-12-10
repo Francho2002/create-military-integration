@@ -102,7 +102,6 @@
   "cmi.control.datalink.radar_unavailable": "The selected network radar is unloaded or unsupported.",
   "cmi.control.datalink.rejected": "The link was rejected: %s",
   "cmi.control.datalink.linked": "The component was linked to the selected native radar network.",
-  "cmi.command.heat.updated": "The explicit thermal signature was updated.",
   "cmi.control.bm.owner_denied": "Only the confirmed owner of this component can configure it.",
   "cmi.control.bm.owner_mismatch": "The linked radar, control node, and hardpoint must have the same confirmed owner.",
   "cmi.control.bm.link_invalid": "This link does not match the native radar, control node, or hardpoint pairing.",

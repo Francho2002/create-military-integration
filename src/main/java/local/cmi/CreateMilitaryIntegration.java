@@ -1,23 +1,16 @@
 package local.cmi;
-import com.mojang.brigadier.arguments.BoolArgumentType;
 import java.util.UUID;
 import local.cmi.core.*;
 import local.cmi.diplomacy.FtbTerritoryExplosionContext;
 import local.cmi.diplomacy.FtbDiplomacyProperties;
 import local.cmi.diplomacy.network.FtbDiplomacyNetwork;
 import local.cmi.diplomacy.FtbDiplomacyService;
-import net.minecraft.commands.Commands;
-import com.mojang.brigadier.CommandDispatcher;
-import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.arguments.UuidArgument;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.ModLoadingContext;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
@@ -27,7 +20,7 @@ import com.swigbox.sablecleanup.api.SubLevelOwnerChangedEvent;
 @Mod(CreateMilitaryIntegration.ID)
 public final class CreateMilitaryIntegration {
     public static final String ID="create_military_integration";
-    public CreateMilitaryIntegration(){FtbDiplomacyProperties.register();var container=ModLoadingContext.get().getActiveContainer();container.registerConfig(ModConfig.Type.SERVER,CmiConfig.SERVER_SPEC);container.getEventBus().addListener(this::configReloading);container.getEventBus().addListener(this::configUnloading);container.getEventBus().addListener(FtbDiplomacyNetwork::register);NativeRadarDataLinkControls.register();NeoForge.EVENT_BUS.addListener(NativeBlockControls::attachCreateBehaviours);NeoForge.EVENT_BUS.addListener(NativeBlockControls::rightClick);NeoForge.EVENT_BUS.addListener(NativeRadarDataLinkControls::captureSelection);NeoForge.EVENT_BUS.addListener(NativeRadarDataLinkControls::tickPlayer);NeoForge.EVENT_BUS.addListener(BetterMissilesNativeControls::tickPlayer);NeoForge.EVENT_BUS.addListener(AirWarNativeControls::tickPlayer);NeoForge.EVENT_BUS.addListener(this::commands);NeoForge.EVENT_BUS.addListener(this::stopped);NeoForge.EVENT_BUS.addListener(this::loggedOut);NeoForge.EVENT_BUS.addListener(this::airWarDimensionChanged);NeoForge.EVENT_BUS.addListener(this::spawned);NeoForge.EVENT_BUS.addListener(this::explosion);net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,local.cmi.diplomacy.NativeExplosionProtection::onDetonate);net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,local.cmi.diplomacy.AirWarEffectProtection::onLivingIncomingDamage);net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,local.cmi.diplomacy.ProjectExplosiveImpactProtection::onProjectileImpact);NeoForge.EVENT_BUS.addListener(this::levelUnloaded);NeoForge.EVENT_BUS.addListener(this::chunkUnloaded);NeoForge.EVENT_BUS.addListener(this::ownerChanged);NeoForge.EVENT_BUS.addListener(this::componentPlaced);}
+    public CreateMilitaryIntegration(){FtbDiplomacyProperties.register();var container=ModLoadingContext.get().getActiveContainer();container.registerConfig(ModConfig.Type.SERVER,CmiConfig.SERVER_SPEC);container.getEventBus().addListener(this::configReloading);container.getEventBus().addListener(this::configUnloading);container.getEventBus().addListener(FtbDiplomacyNetwork::register);NativeRadarDataLinkControls.register();NeoForge.EVENT_BUS.addListener(NativeBlockControls::attachCreateBehaviours);NeoForge.EVENT_BUS.addListener(NativeBlockControls::rightClick);NeoForge.EVENT_BUS.addListener(NativeRadarDataLinkControls::captureSelection);NeoForge.EVENT_BUS.addListener(NativeRadarDataLinkControls::tickPlayer);NeoForge.EVENT_BUS.addListener(BetterMissilesNativeControls::tickPlayer);NeoForge.EVENT_BUS.addListener(AirWarNativeControls::tickPlayer);NeoForge.EVENT_BUS.addListener(this::stopped);NeoForge.EVENT_BUS.addListener(this::loggedOut);NeoForge.EVENT_BUS.addListener(this::airWarDimensionChanged);NeoForge.EVENT_BUS.addListener(this::spawned);NeoForge.EVENT_BUS.addListener(this::explosion);net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,local.cmi.diplomacy.NativeExplosionProtection::onDetonate);net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,local.cmi.diplomacy.AirWarEffectProtection::onLivingIncomingDamage);net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,local.cmi.diplomacy.ProjectExplosiveImpactProtection::onProjectileImpact);NeoForge.EVENT_BUS.addListener(this::levelUnloaded);NeoForge.EVENT_BUS.addListener(this::chunkUnloaded);NeoForge.EVENT_BUS.addListener(this::ownerChanged);NeoForge.EVENT_BUS.addListener(this::componentPlaced);}
     private void configReloading(ModConfigEvent.Reloading event){if(CreateMilitaryIntegration.ID.equals(event.getConfig().getModId())&&event.getConfig().getType()==ModConfig.Type.SERVER)ProjectExplosiveInterception.clear();}
     private void configUnloading(ModConfigEvent.Unloading event){if(CreateMilitaryIntegration.ID.equals(event.getConfig().getModId())&&event.getConfig().getType()==ModConfig.Type.SERVER)ProjectExplosiveInterception.clear();}
     private void explosion(net.neoforged.neoforge.event.level.ExplosionEvent.Detonate event){
@@ -135,19 +128,5 @@ public final class CreateMilitaryIntegration {
             AirWarNativeControls.rejectPlacement(confirmation);
             throw failure;
         }
-    }
-    private void commands(RegisterCommandsEvent event){registerCommands(event.getDispatcher());}
-    static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher){
-        dispatcher.register(Commands.literal("cmi").requires(source->source.hasPermission(2))
-            .then(Commands.literal("heat").then(Commands.argument("ship",UuidArgument.uuid())
-                .then(Commands.argument("enabled",BoolArgumentType.bool()).executes(context->{
-                    var source=context.getSource();
-                    var result=NativeConfigurationService.persistThermalSignature(source.getLevel(),
-                            source.getPlayerOrException(),UuidArgument.getUuid(context,"ship"),
-                            BoolArgumentType.getBool(context,"enabled"));
-                    if(!result.allowed()){source.sendFailure(Component.translatable("cmi.control.denial."+result.denial().name().toLowerCase(java.util.Locale.ROOT)));return 0;}
-                    source.sendSuccess(()->Component.translatable("cmi.command.heat.updated"),false);
-                    return 1;
-                })))));
     }
 }

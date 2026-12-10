@@ -311,10 +311,10 @@ public final class GuidedMunitionsIntegrationRegression {
 
         List<String> registered = command.lines().filter(line -> line.contains("Commands.literal("))
                 .map(line -> line.substring(line.indexOf("Commands.literal(")).trim()).toList();
-        check(registered.size() == 2 && registered.stream().anyMatch(line -> line.contains("literal(\"cmi\")")) &&
-                        registered.stream().anyMatch(line -> line.contains("literal(\"heat\")")) &&
-                        !command.contains("literal(\"interceptor\")"),
-                "the only remaining Brigadier command is /cmi heat");
+        check(registered.isEmpty() && !command.contains("RegisterCommandsEvent") &&
+                        !command.contains("CommandDispatcher<") && !command.contains("dispatcher.register(") &&
+                        !command.contains("persistThermalSignature"),
+                "no thermal or interceptor Brigadier command remains registered");
         check(!Files.exists(Path.of("src/main/java/local/cmi/MountedSystemCommands.java")) &&
                         !Files.readString(Path.of("src/main/java/local/cmi/core/NativeControlsPolicy.java"))
                                 .contains("allowLegacyInterceptorCommand"),
@@ -326,8 +326,8 @@ public final class GuidedMunitionsIntegrationRegression {
             String json = Files.readString(Path.of("src/main/resources/assets/create_military_integration/lang/" + language + ".json"));
             check(json.contains("cmi.control.guidance.native") && json.contains("cmi.control.guidance.managed") &&
                             json.contains("cmi.control.guidance.interceptor") &&
-                            !json.contains("cmi.command.interceptor."),
-                    language + " explains the three modes and contains no removed-command messages");
+                            !json.contains("cmi.command.interceptor.") && !json.contains("cmi.command.heat."),
+                    language + " explains the three modes and contains no retired command messages");
         }
     }
 

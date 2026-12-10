@@ -2,10 +2,7 @@ package local.cmi.core;
 
 import java.util.Set;
 import java.util.UUID;
-import com.mrvew.firecontrol.ship.Ships;
 import local.cmi.missiles.GuidanceMode;
-import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -28,10 +25,6 @@ public final class NativeConfigurationService {
                                 MountedBlockReference.Resolved resolved, Actor owner, UUID playerId) {
         public boolean allowed() { return denial == Denial.NONE && reference != null && resolved != null && owner != null && playerId != null; }
         public BlockEntity component() { return resolved == null ? null : resolved.blockEntity(); }
-    }
-
-    public record SublevelAuthorization(Denial denial, Actor owner, UUID playerId) {
-        public boolean allowed() { return denial == Denial.NONE && owner != null && playerId != null; }
     }
 
     /** Inputs for the exact same fail-closed gate used by live authorization. */
@@ -87,43 +80,6 @@ public final class NativeConfigurationService {
                 sameInstance, expectedType, inReach, confirmed, actor == null ? null : actor.owner(),
                 player.getUUID(), ownerDataConsistent));
         return denial == Denial.NONE ? new Authorization(Denial.NONE, reference, resolved, actor, player.getUUID()) : denied(denial);
-    }
-
-    /** Authorizes a per-ship setting from the currently loaded Sable owner and physical proximity. */
-    public static SublevelAuthorization authorizeSublevelOwner(ServerLevel level, ServerPlayer player, UUID subLevelId) {
-        if (level == null || player == null || subLevelId == null) return deniedSublevel(Denial.INVALID_REQUEST);
-        if (level.getServer() == null || !level.getServer().isSameThread()) return deniedSublevel(Denial.WRONG_THREAD);
-        if (!authenticated(level, player)) return deniedSublevel(Denial.UNAUTHENTICATED);
-        try {
-            SubLevelContainer container = SubLevelContainer.getContainer(level);
-            if (container == null) return deniedSublevel(Denial.COMPONENT_UNAVAILABLE);
-            SubLevelAccess subLevel = container.getAllSubLevels().stream()
-                    .filter(candidate -> !candidate.isRemoved() && subLevelId.equals(candidate.getUniqueId()))
-                    .findFirst().orElse(null);
-            if (subLevel == null) return deniedSublevel(Denial.COMPONENT_UNAVAILABLE);
-            Vec3 center = Ships.boundsCenter(subLevel);
-            if (center == null || !finite(center)) return deniedSublevel(Denial.COMPONENT_UNAVAILABLE);
-            Actor owner = SableOwnershipAdapter.actor(subLevelId, SableOwnershipAdapter.resolve(level, subLevelId));
-            if (!CombatServices.identityConfirmed(level, owner)) return deniedSublevel(Denial.UNKNOWN_OWNER);
-            if (!owner.owner().equals(player.getUUID())) return deniedSublevel(Denial.OWNER_MISMATCH);
-            if (player.position().distanceToSqr(center) > ACCESS_DISTANCE_SQR)
-                return deniedSublevel(Denial.OUT_OF_REACH);
-            return new SublevelAuthorization(Denial.NONE, owner, player.getUUID());
-        } catch (RuntimeException | LinkageError unavailable) {
-            return deniedSublevel(Denial.COMPONENT_UNAVAILABLE);
-        }
-    }
-
-    /** Transitional owner-only thermal setting; automatic heat detection remains a later integration. */
-    public static SublevelAuthorization persistThermalSignature(ServerLevel level, ServerPlayer player,
-                                                                UUID subLevelId, boolean enabled) {
-        SublevelAuthorization current = authorizeSublevelOwner(level, player, subLevelId);
-        if (!current.allowed()) return current;
-        SublevelAuthorization fresh = authorizeSublevelOwner(level, player, subLevelId);
-        if (!fresh.allowed() || !fresh.playerId().equals(current.playerId()) ||
-                !fresh.owner().owner().equals(current.owner().owner())) return deniedSublevel(Denial.STALE_OWNER_DATA);
-        CmiData.get(level).hot(subLevelId, enabled);
-        return fresh;
     }
 
     /** Narrow server-persisted switches; arbitrary tags and generic block entities are not accepted. */
@@ -348,5 +304,4 @@ public final class NativeConfigurationService {
     }
 
     private static Authorization denied(Denial denial) { return new Authorization(denial, null, null, null, null); }
-    private static SublevelAuthorization deniedSublevel(Denial denial) { return new SublevelAuthorization(denial, null, null); }
 }

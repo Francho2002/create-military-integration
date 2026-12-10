@@ -175,8 +175,11 @@ foreach ($term in @('AirWarNativeControls.observePlacementEvent(event)', 'server
 
 $commandPath = Join-Path $root 'src/main/java/local/cmi/MountedSystemCommands.java'
 if (Test-Path -LiteralPath $commandPath) { throw 'Retired MountedSystemCommands.java must not return' }
-Has $integration 'Commands.literal("heat")' 'only authorized transitional CMI heat command'
-if ($integration -match 'Commands\.literal\("(?!(?:cmi|heat)")[^"]+"\)') { throw 'Unexpected CMI command registered in CreateMilitaryIntegration' }
+$productionSources = Get-ChildItem -LiteralPath (Join-Path $root 'src/main/java/local/cmi') -Filter '*.java' -File -Recurse
+$commandRegistration = Select-String -Path $productionSources.FullName -Pattern 'RegisterCommandsEvent|Commands\.literal\(|CommandDispatcher<|dispatcher\.register\(' -Quiet
+if ($commandRegistration) {
+    throw 'CMI command registration must be absent from every production source'
+}
 
 $ciwsBindStart = $ciws.IndexOf('public static String bindSableRadar(', [StringComparison]::Ordinal)
 $ciwsBindEnd = $ciws.IndexOf('public static String enableError(', $ciwsBindStart, [StringComparison]::Ordinal)
