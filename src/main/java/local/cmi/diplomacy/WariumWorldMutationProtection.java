@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
@@ -29,6 +30,8 @@ public final class WariumWorldMutationProtection {
     private static final ThreadLocal<Deque<EffectContext>> EFFECT_CONTEXTS =
             ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<OriginContext>> ORIGIN_CONTEXTS =
+            ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<Deque<FallingBlockConversionContext>> FALLING_BLOCK_CONTEXTS =
             ThreadLocal.withInitial(ArrayDeque::new);
     private static final String TOXIC_CLOUD_PROVENANCE_KEY = "cmiWariumToxicCloudProvenance";
     private static final String TOXIC_CLOUD_MILITARY_V1 = "military.v1";
@@ -60,6 +63,59 @@ public final class WariumWorldMutationProtection {
         if (action == null) return deniedResult;
         return runOperationResult(world, () -> runAuthorizedMutationResult(
                 allowWorldMutation(world, position), action, deniedResult));
+    }
+
+    /**
+     * Scopes the exact PE helper that first removes a source block and then asks vanilla to create debris.
+     * Authorization is performed once at the actual source setBlock callsite; a failed native write is
+     * recorded so the later FallingBlockEntity.fall invocation cannot continue.
+     */
+    public static <T> T runFallingBlockConversion(ServerLevel level, BlockPos sourcePosition,
+            Supplier<T> action) {
+        if (level == null || sourcePosition == null || action == null || level.getServer() == null ||
+                !level.getServer().isSameThread()) return null;
+        return runOperationResult(level,
+                () -> runFallingBlockConversionContext(level, sourcePosition, action));
+    }
+
+    /** Production scope body factored for deterministic tests; it carries no authorization by itself. */
+    static <T> T runFallingBlockConversionContext(Object worldIdentity, BlockPos sourcePosition,
+            Supplier<T> action) {
+        if (worldIdentity == null || sourcePosition == null || action == null) return null;
+        Deque<FallingBlockConversionContext> stack = FALLING_BLOCK_CONTEXTS.get();
+        FallingBlockConversionContext context = new FallingBlockConversionContext(worldIdentity, sourcePosition);
+        stack.push(context);
+        try {
+            return action.get();
+        } finally {
+            popFallingBlockContext(stack, context);
+        }
+    }
+
+    /**
+     * Runs the exact source-removal callsite for PE debris. It requires the matching conversion scope,
+     * authorizes once at the mutation point, and records the native setBlock result (including other mods'
+     * cancellation). A missing/mismatched scope fails before the original mutation is invoked.
+     */
+    public static boolean attemptFallingBlockSourceRemoval(Object world, BlockPos position,
+            BooleanSupplier authorize, BooleanSupplier removeSource) {
+        Deque<FallingBlockConversionContext> stack = FALLING_BLOCK_CONTEXTS.get();
+        FallingBlockConversionContext context = stack.peek();
+        if (context == null && stack.isEmpty()) FALLING_BLOCK_CONTEXTS.remove();
+        if (context == null || authorize == null || removeSource == null ||
+                !context.beginSourceRemoval(world, position)) return false;
+        if (!authorize.getAsBoolean()) return false;
+        boolean removed = removeSource.getAsBoolean();
+        context.completeSourceRemoval(removed);
+        return removed;
+    }
+
+    /** Invokes vanilla debris creation only after this exact scoped source block was actually removed. */
+    public static <T> T runFallingBlockFall(Object world, BlockPos position, Supplier<T> fall, T deniedResult) {
+        Deque<FallingBlockConversionContext> stack = FALLING_BLOCK_CONTEXTS.get();
+        FallingBlockConversionContext context = stack.peek();
+        if (context == null && stack.isEmpty()) FALLING_BLOCK_CONTEXTS.remove();
+        return context != null && context.consumeFall(world, position) && fall != null ? fall.get() : deniedResult;
     }
 
     static <T> T runAuthorizedMutationResult(boolean allowed, Supplier<T> action, T deniedResult) {
@@ -438,6 +494,13 @@ public final class WariumWorldMutationProtection {
         return depth;
     }
 
+    static int activeFallingBlockContextDepth() {
+        Deque<FallingBlockConversionContext> stack = FALLING_BLOCK_CONTEXTS.get();
+        int depth = stack.size();
+        if (depth == 0) FALLING_BLOCK_CONTEXTS.remove();
+        return depth;
+    }
+
     static boolean activeEffectContextIsProjectExplosive() {
         Deque<EffectContext> stack = EFFECT_CONTEXTS.get();
         EffectContext context = stack.peek();
@@ -495,6 +558,13 @@ public final class WariumWorldMutationProtection {
         if (!stack.isEmpty() && stack.peek() == context) stack.pop();
         else stack.remove(context);
         if (stack.isEmpty()) ORIGIN_CONTEXTS.remove();
+    }
+
+    private static void popFallingBlockContext(Deque<FallingBlockConversionContext> stack,
+            FallingBlockConversionContext context) {
+        if (!stack.isEmpty() && stack.peek() == context) stack.pop();
+        else stack.remove(context);
+        if (stack.isEmpty()) FALLING_BLOCK_CONTEXTS.remove();
     }
 
     private static Actor confirmedAuthor(ServerLevel level, Entity source) {
@@ -575,6 +645,37 @@ public final class WariumWorldMutationProtection {
             this.author = author;
             this.budget = budget;
             this.projectExplosive = projectExplosive;
+        }
+    }
+
+    static final class FallingBlockConversionContext {
+        private final Object worldIdentity;
+        private final BlockPos sourcePosition;
+        private boolean sourceRemovalAttempted;
+        private boolean sourceRemovalSucceeded;
+        private boolean fallConsumed;
+
+        FallingBlockConversionContext(Object worldIdentity, BlockPos sourcePosition) {
+            this.worldIdentity = worldIdentity;
+            this.sourcePosition = sourcePosition.immutable();
+        }
+
+        boolean beginSourceRemoval(Object world, BlockPos position) {
+            if (world != worldIdentity || position == null || !sourcePosition.equals(position) ||
+                    sourceRemovalAttempted) return false;
+            sourceRemovalAttempted = true;
+            return true;
+        }
+
+        void completeSourceRemoval(boolean succeeded) {
+            if (sourceRemovalAttempted) sourceRemovalSucceeded = succeeded;
+        }
+
+        boolean consumeFall(Object world, BlockPos position) {
+            if (world != worldIdentity || position == null || !sourcePosition.equals(position) || fallConsumed)
+                return false;
+            fallConsumed = true;
+            return sourceRemovalAttempted && sourceRemovalSucceeded;
         }
     }
 

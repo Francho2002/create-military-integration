@@ -10,6 +10,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
@@ -67,8 +68,8 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             "Lnet/minecraft/world/entity/item/FallingBlockEntity;", remap = false)
     private static FallingBlockEntity cmi$scopeFallingBlock(ServerLevel level, double x, double y, double z,
             float radius, Operation<FallingBlockEntity> original) {
-        return WariumWorldMutationProtection.runWorldMutationResultIfAllowed(level, BlockPos.containing(x, y, z),
-                () -> original.call(level, x, y, z, radius), null);
+        return WariumWorldMutationProtection.runFallingBlockConversion(level, BlockPos.containing(x, y, z),
+                () -> original.call(level, x, y, z, radius));
     }
 
     @WrapMethod(method = "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;" +
@@ -90,13 +91,33 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;)V",
             "l0o001o0ol0ilooioooil11i(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;)V",
             "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;DDDF)Z",
-            "l0o001o0ol0ilooioooil11i(Lnet/minecraft/server/level/ServerLevel;DDDF)Lnet/minecraft/world/entity/item/FallingBlockEntity;",
             "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;DDDI)V"
     }, at = @At(value = "INVOKE", target = SET_BLOCK), remap = false)
     private static boolean cmi$protectSharedBlockMutation(ServerLevel level, BlockPos position, BlockState state,
             int flags, Operation<Boolean> original) {
         return WariumWorldMutationProtection.allowWorldMutation(level, position) &&
                 original.call(level, position, state, flags);
+    }
+
+    @WrapOperation(method = "l0o001o0ol0ilooioooil11i(Lnet/minecraft/server/level/ServerLevel;DDDF)" +
+            "Lnet/minecraft/world/entity/item/FallingBlockEntity;", at = @At(value = "INVOKE", target = SET_BLOCK),
+            remap = false)
+    private static boolean cmi$protectFallingBlockSourceRemoval(ServerLevel level, BlockPos position,
+            BlockState state, int flags, Operation<Boolean> original) {
+        return WariumWorldMutationProtection.attemptFallingBlockSourceRemoval(level, position,
+                () -> WariumWorldMutationProtection.allowWorldMutation(level, position),
+                () -> original.call(level, position, state, flags));
+    }
+
+    @WrapOperation(method = "l0o001o0ol0ilooioooil11i(Lnet/minecraft/server/level/ServerLevel;DDDF)" +
+            "Lnet/minecraft/world/entity/item/FallingBlockEntity;", at = @At(value = "INVOKE", target =
+            "Lnet/minecraft/world/entity/item/FallingBlockEntity;fall(Lnet/minecraft/world/level/Level;" +
+            "Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)" +
+            "Lnet/minecraft/world/entity/item/FallingBlockEntity;"), remap = false)
+    private static FallingBlockEntity cmi$requireRemovedSourceBeforeDebris(Level level, BlockPos position,
+            BlockState state, Operation<FallingBlockEntity> original) {
+        return WariumWorldMutationProtection.runFallingBlockFall(level, position,
+                () -> original.call(level, position, state), null);
     }
 
     @WrapOperation(method = "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;" +
