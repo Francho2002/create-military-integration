@@ -20,7 +20,7 @@ public abstract class ProjectExplosiveBigBombEffectMixin {
             remap = false)
     private boolean cmi$protectBigBombEntityEffect(LivingEntity target, DamageSource source, float amount,
             Operation<Boolean> original) {
-        return WariumWorldMutationProtection.allowEntityEffect(target) &&
+        return WariumWorldMutationProtection.allowProjectExplosiveEntityEffect(target) &&
                 original.call(target, source, amount);
     }
 
@@ -29,6 +29,6 @@ public abstract class ProjectExplosiveBigBombEffectMixin {
                     "Lnet/minecraft/world/entity/LivingEntity;setDeltaMovement(Lnet/minecraft/world/phys/Vec3;)V"),
             remap = false)
     private static void cmi$protectBigBombImpulse(LivingEntity target, Vec3 movement, Operation<Void> original) {
-        if (WariumWorldMutationProtection.allowEntityEffect(target)) original.call(target, movement);
+        if (WariumWorldMutationProtection.allowProjectExplosiveEntityEffect(target)) original.call(target, movement);
     }
 }

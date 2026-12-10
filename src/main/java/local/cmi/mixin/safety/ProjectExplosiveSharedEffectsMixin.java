@@ -67,8 +67,8 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             "Lnet/minecraft/world/entity/item/FallingBlockEntity;", remap = false)
     private static FallingBlockEntity cmi$scopeFallingBlock(ServerLevel level, double x, double y, double z,
             float radius, Operation<FallingBlockEntity> original) {
-        return WariumWorldMutationProtection.runOperationResult(level,
-                () -> original.call(level, x, y, z, radius));
+        return WariumWorldMutationProtection.runWorldMutationResultIfAllowed(level, BlockPos.containing(x, y, z),
+                () -> original.call(level, x, y, z, radius), null);
     }
 
     @WrapMethod(method = "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;" +
@@ -112,7 +112,7 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             "Lnet/minecraft/world/entity/Entity;DDDF)V", remap = false)
     private static void cmi$scopeEntityDamage(ServerLevel level, Entity source, double x, double y, double z,
             float radius, Operation<Void> original) {
-        WariumWorldMutationProtection.runBoundedEntityEffectOperation(level, new Entity[] {source},
+        WariumWorldMutationProtection.runBoundedProjectExplosiveEffectOperation(level, new Entity[] {source},
                 () -> original.call(level, source, x, y, z, radius));
     }
 
@@ -122,7 +122,7 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             remap = false)
     private static boolean cmi$protectSharedEntityDamage(Entity target, DamageSource source, float amount,
             Operation<Boolean> original) {
-        return WariumWorldMutationProtection.allowEntityEffect(target) &&
+        return WariumWorldMutationProtection.allowProjectExplosiveEntityEffect(target) &&
                 original.call(target, source, amount);
     }
 
@@ -131,7 +131,7 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             "Lnet/minecraft/world/entity/Entity;setDeltaMovement(Lnet/minecraft/world/phys/Vec3;)V"),
             remap = false)
     private static void cmi$protectSharedEntityImpulse(Entity target, Vec3 movement, Operation<Void> original) {
-        if (WariumWorldMutationProtection.allowEntityEffect(target)) original.call(target, movement);
+        if (WariumWorldMutationProtection.allowProjectExplosiveEntityEffect(target)) original.call(target, movement);
     }
 
     @WrapOperation(method = "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;" +
@@ -139,7 +139,7 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             "Lnet/minecraft/world/entity/Entity;onExplosionHit(Lnet/minecraft/world/entity/Entity;)V"),
             remap = false)
     private static void cmi$protectSharedExplosionHit(Entity target, Entity source, Operation<Void> original) {
-        if (WariumWorldMutationProtection.allowEntityEffect(target)) original.call(target, source);
+        if (WariumWorldMutationProtection.allowProjectExplosiveEntityEffect(target)) original.call(target, source);
     }
 
     @WrapMethod(method = "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;" +
@@ -150,7 +150,7 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             boolean fire, Operation<Void> original) {
         Entity[] sources = damageSource == null ? null :
                 new Entity[] {damageSource.getEntity(), damageSource.getDirectEntity()};
-        WariumWorldMutationProtection.runBoundedEntityEffectOperation(level, sources,
+        WariumWorldMutationProtection.runBoundedProjectExplosiveEffectOperation(level, sources,
                 () -> original.call(level, center, radius, impact, intensity, affectedIds, damageSource, fire));
     }
 
@@ -161,7 +161,7 @@ public abstract class ProjectExplosiveSharedEffectsMixin {
             remap = false)
     private static boolean cmi$protectSecondaryEntityDamage(LivingEntity target, DamageSource source, float amount,
             Operation<Boolean> original) {
-        return WariumWorldMutationProtection.allowEntityEffect(target) &&
+        return WariumWorldMutationProtection.allowProjectExplosiveEntityEffect(target) &&
                 original.call(target, source, amount);
     }
 

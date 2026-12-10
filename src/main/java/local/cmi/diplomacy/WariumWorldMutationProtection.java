@@ -54,6 +54,18 @@ public final class WariumWorldMutationProtection {
         }
     }
 
+    /** Result-preserving, one-operation gate for native procedures that discard setBlock's result. */
+    public static <T> T runWorldMutationResultIfAllowed(LevelAccessor world, BlockPos position,
+            Supplier<T> action, T deniedResult) {
+        if (action == null) return deniedResult;
+        return runOperationResult(world, () -> runAuthorizedMutationResult(
+                allowWorldMutation(world, position), action, deniedResult));
+    }
+
+    static <T> T runAuthorizedMutationResult(boolean allowed, Supplier<T> action, T deniedResult) {
+        return allowed && action != null ? action.get() : deniedResult;
+    }
+
     /** Used only where the exact Warium caller passes the projectile that caused the hit. */
     public static void runSourceOperation(LevelAccessor world, Entity source, Runnable action) {
         runOperation(world, source, true, action);
@@ -64,29 +76,41 @@ public final class WariumWorldMutationProtection {
      * authorship; absence or contradiction leaves the effect subject to the unknown-source policy.
      */
     public static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates, Runnable action) {
-        runEntityEffectOperation(world, sourceCandidates, -1, action);
+        runEntityEffectOperation(world, sourceCandidates, -1, false, action);
     }
 
     /** Bounds one exact native weapon-effect operation while retaining verified source identity when present. */
     public static void runBoundedEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
             Runnable action) {
-        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, action);
+        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, false, action);
+    }
+
+    /** Bounded context for exact Project: Explosive effect routes; unlike shared Warium calls it fails closed unscoped. */
+    public static void runBoundedProjectExplosiveEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
+            Runnable action) {
+        runEntityEffectOperation(world, sourceCandidates, MAX_MILITARY_ENTITY_EFFECT_CHECKS, true, action);
+    }
+
+    /** Bounded context for the exact PE smoke helper, whose static API carries no source entity. */
+    public static void runBoundedUnattributedProjectExplosiveEffectOperation(LevelAccessor world, Runnable action) {
+        runEntityEffectOperation(world, null, MAX_MILITARY_ENTITY_EFFECT_CHECKS, true, action);
     }
 
     /** Bounds per-target policy reads for C4's recurring toxic-cloud and bomb-radiation effects. */
     public static void runBoundedUnattributedEntityEffectOperation(LevelAccessor world, Runnable action) {
-        runEntityEffectOperation(world, null, MAX_MILITARY_ENTITY_EFFECT_CHECKS, action);
+        runEntityEffectOperation(world, null, MAX_MILITARY_ENTITY_EFFECT_CHECKS, false, action);
     }
 
     private static void runEntityEffectOperation(LevelAccessor world, Entity[] sourceCandidates,
-            int maxEffectChecks, Runnable action) {
+            int maxEffectChecks, boolean projectExplosive, Runnable action) {
         if (action == null) return;
         Deque<Scope> stack = SCOPES.get();
         ServerLevel level = world instanceof ServerLevel server ? server : null;
         Scope scope = operationScope(level, stack.peek());
         Actor author = confirmedEffectAuthor(level, sourceCandidates);
         Deque<EffectContext> effectContexts = EFFECT_CONTEXTS.get();
-        EffectContext effectContext = new EffectContext(level, author, new EntityEffectBudget(maxEffectChecks));
+        EffectContext effectContext = new EffectContext(level, author, new EntityEffectBudget(maxEffectChecks),
+                projectExplosive);
         stack.push(scope);
         effectContexts.push(effectContext);
         try {
@@ -99,7 +123,7 @@ public final class WariumWorldMutationProtection {
 
     /** Scope a verified coordinate-only secondary effect; it carries no inferred author. */
     public static void runUnattributedEntityEffectOperation(LevelAccessor world, Runnable action) {
-        runEntityEffectOperation(world, null, action);
+        runEntityEffectOperation(world, null, -1, false, action);
     }
 
     /** Scope only the two bytecode-verified gas-bomb callers that create military toxic clouds. */
@@ -204,6 +228,26 @@ public final class WariumWorldMutationProtection {
 
     /** Revalidates a single target immediately before its direct effect is applied. */
     public static boolean allowEntityEffect(Entity target) {
+        return allowEntityEffect(target, false);
+    }
+
+    /** PE-only gate: unscoped calls from its audited procedures never inherit Warium's permissive fallback. */
+    public static boolean allowProjectExplosiveEntityEffect(Entity target) {
+        return allowEntityEffect(target, true);
+    }
+
+    /** Evaluates an exact PE projectile entity impact with fresh, bounded identity and territory evidence. */
+    public static boolean allowProjectExplosiveEntityEffectFrom(Entity source, Entity target) {
+        if (source == null || target == null || source.level() != target.level() ||
+                !(source.level() instanceof ServerLevel level) || level.getServer() == null ||
+                !level.getServer().isSameThread()) return false;
+        boolean[] allowed = {false};
+        runBoundedProjectExplosiveEffectOperation(level, new Entity[] {source},
+                () -> allowed[0] = allowProjectExplosiveEntityEffect(target));
+        return allowed[0];
+    }
+
+    private static boolean allowEntityEffect(Entity target, boolean projectExplosiveOnly) {
         if (target == null) return false;
         if (target.level().isClientSide()) return true;
 
@@ -211,8 +255,9 @@ public final class WariumWorldMutationProtection {
         EffectContext effectContext = effectContexts.peek();
         if (effectContext == null) {
             if (effectContexts.isEmpty()) EFFECT_CONTEXTS.remove();
-            return true; // Unscoped callers of shared procedures retain their native behavior.
+            return effectContextAllowed(projectExplosiveOnly, false, false);
         }
+        if (!effectContextAllowed(projectExplosiveOnly, true, effectContext.projectExplosive)) return false;
         if (!(target.level() instanceof ServerLevel level) || effectContext.level != level ||
                 level.getServer() == null || !level.getServer().isSameThread() || target.isRemoved() ||
                 !target.isAlive() || target.level() != level || level.getEntity(target.getUUID()) != target) return false;
@@ -393,6 +438,23 @@ public final class WariumWorldMutationProtection {
         return depth;
     }
 
+    static boolean activeEffectContextIsProjectExplosive() {
+        Deque<EffectContext> stack = EFFECT_CONTEXTS.get();
+        EffectContext context = stack.peek();
+        if (context == null && stack.isEmpty()) EFFECT_CONTEXTS.remove();
+        return context != null && context.projectExplosive;
+    }
+
+    static boolean effectContextAllowed(boolean projectExplosiveOnly, boolean hasContext,
+            boolean contextIsProjectExplosive) {
+        return !projectExplosiveOnly || hasContext && contextIsProjectExplosive;
+    }
+
+    public static boolean hasEligibleFallingPosition(boolean serverLevel, boolean sourceStateValid,
+            boolean candidateInBounds, boolean candidateChunkLoaded, boolean candidateAir) {
+        return serverLevel && sourceStateValid && candidateInBounds && candidateChunkLoaded && candidateAir;
+    }
+
     static Actor activeEffectAuthor() {
         Deque<EffectContext> stack = EFFECT_CONTEXTS.get();
         EffectContext context = stack.peek();
@@ -506,11 +568,13 @@ public final class WariumWorldMutationProtection {
         final ServerLevel level;
         final Actor author;
         final EntityEffectBudget budget;
+        final boolean projectExplosive;
 
-        EffectContext(ServerLevel level, Actor author, EntityEffectBudget budget) {
+        EffectContext(ServerLevel level, Actor author, EntityEffectBudget budget, boolean projectExplosive) {
             this.level = level;
             this.author = author;
             this.budget = budget;
+            this.projectExplosive = projectExplosive;
         }
     }
 

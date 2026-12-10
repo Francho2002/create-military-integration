@@ -2,6 +2,7 @@ package local.cmi.diplomacy;
 
 import java.util.List;
 import local.cmi.core.NeutralizationPolicy;
+import net.minecraft.core.BlockPos;
 
 /** Deterministic checks of the production gates used by the localized Project: Explosive mixins. */
 public final class ProjectExplosiveEffectProtectionRegression {
@@ -62,6 +63,53 @@ public final class ProjectExplosiveEffectProtectionRegression {
         check(!WariumWorldMutationProtection.entityEffectCheckAvailable(256, 256),
                 "the PE effect scope rejects work after its 256-target budget");
 
+        check(ProjectExplosiveImpactProtection.targetsEntityImpact("projectexplosive:fire_trail"));
+        check(ProjectExplosiveImpactProtection.targetsEntityImpact("projectexplosive:nuclear_bomb"));
+        for (String id : List.of("projectexplosive:small_bomb", "projectexplosive:big_bomb",
+                "projectexplosive:smoketrail", "projectexplosive:icbm", "minecraft:arrow")) {
+            check(!ProjectExplosiveImpactProtection.targetsEntityImpact(id),
+                    "entity impact guard remains limited to audited AbstractArrow families " + id);
+            check(!ProjectExplosiveImpactProtection.shouldCancelEntityImpact(id, true, false));
+        }
+        check(!ProjectExplosiveImpactProtection.shouldCancelEntityImpact(
+                "projectexplosive:fire_trail", false, false), "block impacts retain their native route");
+        check(!ProjectExplosiveImpactProtection.shouldCancelEntityImpact(
+                "projectexplosive:nuclear_bomb", true, true), "authorized entity impact is preserved");
+        check(ProjectExplosiveImpactProtection.shouldCancelEntityImpact(
+                "projectexplosive:nuclear_bomb", true, false), "unauthorized entity impact is canceled");
+
+        check(!WariumWorldMutationProtection.effectContextAllowed(true, false, false),
+                "PE entity effects fail closed without context");
+        check(!WariumWorldMutationProtection.effectContextAllowed(true, true, false),
+                "a Warium-only context cannot authorize PE effects");
+        check(WariumWorldMutationProtection.effectContextAllowed(true, true, true),
+                "an explicit PE context authorizes policy evaluation");
+        check(WariumWorldMutationProtection.effectContextAllowed(false, false, false),
+                "unscoped shared Warium behavior remains unchanged");
+
+        check(WariumWorldMutationProtection.hasEligibleFallingPosition(true, true, true, true, true));
+        check(!WariumWorldMutationProtection.hasEligibleFallingPosition(true, true, false, true, true));
+        check(!WariumWorldMutationProtection.hasEligibleFallingPosition(true, true, true, false, true));
+        check(!WariumWorldMutationProtection.hasEligibleFallingPosition(true, true, true, true, false));
+        check(!WariumWorldMutationProtection.hasEligibleFallingPosition(false, true, true, true, true));
+
+        int[] mutationEffects = {0};
+        check(WariumWorldMutationProtection.runAuthorizedMutationResult(false, () -> {
+            mutationEffects[0]++;
+            return "modified";
+        }, "denied").equals("denied"));
+        check(mutationEffects[0] == 0, "denial skips original mutation and debris side effects");
+        check(WariumWorldMutationProtection.runAuthorizedMutationResult(true, () -> {
+            mutationEffects[0]++;
+            return "native-result";
+        }, "denied").equals("native-result"));
+        check(mutationEffects[0] == 1, "allowed result and original operation are preserved");
+        check(WariumWorldMutationProtection.runWorldMutationResultIfAllowed(null, BlockPos.ZERO, () -> {
+            mutationEffects[0]++;
+            return "modified";
+        }, null) == null);
+        check(mutationEffects[0] == 1, "production world gate rejects unknown level before conversion");
+
         for (String id : List.of("projectexplosive:small_bomb", "projectexplosive:big_bomb",
                 "projectexplosive:fire_bomb", "projectexplosive:nuclear_bomb", "projectexplosive:icbm",
                 "projectexplosive:icbm_booster", "projectexplosive:smoketrail", "projectexplosive:fire_trail",
@@ -73,9 +121,31 @@ public final class ProjectExplosiveEffectProtectionRegression {
             check(WariumWorldMutationProtection.activeScopeDepth() == 1);
             check(WariumWorldMutationProtection.activeEffectContextDepth() == 1);
             check(WariumWorldMutationProtection.activeEffectAuthor() == null);
+            check(!WariumWorldMutationProtection.activeEffectContextIsProjectExplosive());
         });
         check(WariumWorldMutationProtection.activeScopeDepth() == 0);
         check(WariumWorldMutationProtection.activeEffectContextDepth() == 0);
+        WariumWorldMutationProtection.runBoundedProjectExplosiveEffectOperation(null, null, () -> {
+            check(WariumWorldMutationProtection.activeScopeDepth() == 1);
+            check(WariumWorldMutationProtection.activeEffectContextDepth() == 1);
+            check(WariumWorldMutationProtection.activeEffectContextIsProjectExplosive());
+            WariumWorldMutationProtection.runBoundedEntityEffectOperation(null, null, () -> {
+                check(!WariumWorldMutationProtection.activeEffectContextIsProjectExplosive(),
+                        "nested Warium work cannot inherit the PE-specific context");
+            });
+            check(WariumWorldMutationProtection.activeEffectContextIsProjectExplosive(),
+                    "the PE-specific context is restored after a nested operation");
+        });
+        check(WariumWorldMutationProtection.activeScopeDepth() == 0);
+        check(WariumWorldMutationProtection.activeEffectContextDepth() == 0);
+        try {
+            WariumWorldMutationProtection.runBoundedProjectExplosiveEffectOperation(null, null, () -> {
+                throw new IllegalStateException("PE-only context cleanup");
+            });
+        } catch (IllegalStateException expected) {
+            check(WariumWorldMutationProtection.activeScopeDepth() == 0);
+            check(WariumWorldMutationProtection.activeEffectContextDepth() == 0);
+        }
         try {
             WariumWorldMutationProtection.runBoundedEntityEffectOperation(null, null, () -> {
                 throw new IllegalStateException("PE effect context cleanup");

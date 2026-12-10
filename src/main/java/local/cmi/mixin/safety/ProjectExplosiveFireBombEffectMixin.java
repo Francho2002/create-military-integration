@@ -17,7 +17,7 @@ public abstract class ProjectExplosiveFireBombEffectMixin {
             at = @At(value = "INVOKE", target =
                     "Lnet/minecraft/world/entity/LivingEntity;igniteForSeconds(F)V"), remap = false)
     private static void cmi$protectFireBombIgnition(LivingEntity target, float seconds, Operation<Void> original) {
-        if (WariumWorldMutationProtection.allowEntityEffect(target)) original.call(target, seconds);
+        if (WariumWorldMutationProtection.allowProjectExplosiveEntityEffect(target)) original.call(target, seconds);
     }
 
     @WrapOperation(method = "ll1ol00o111oioool0l011lo(Lnet/minecraft/server/level/ServerLevel;)V",
@@ -26,7 +26,7 @@ public abstract class ProjectExplosiveFireBombEffectMixin {
             remap = false)
     private boolean cmi$protectFireBombEntityEffect(LivingEntity target, DamageSource source, float amount,
             Operation<Boolean> original) {
-        return WariumWorldMutationProtection.allowEntityEffect(target) &&
+        return WariumWorldMutationProtection.allowProjectExplosiveEntityEffect(target) &&
                 original.call(target, source, amount);
     }
 }

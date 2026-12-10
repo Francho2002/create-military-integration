@@ -25,7 +25,7 @@ public abstract class ProjectExplosiveEffectScopeMixin {
     private void cmi$scopeNativeEffects(Operation<Void> original) {
         Entity source = (Entity) (Object) this;
         Level level = source.level();
-        WariumWorldMutationProtection.runBoundedEntityEffectOperation(level, new Entity[] {source},
-                () -> original.call(this));
+        WariumWorldMutationProtection.runBoundedProjectExplosiveEffectOperation(level, new Entity[] {source},
+                () -> original.call());
     }
 }
