@@ -1,6 +1,8 @@
 package local.cmi.core;
 
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 
 /** Exact component families for which authenticated placement may establish a land owner. */
 public final class NativeComponentOwnershipPolicy {
@@ -9,7 +11,10 @@ public final class NativeComponentOwnershipPolicy {
     private NativeComponentOwnershipPolicy() {}
 
     public static boolean supportsPlacementCapture(BlockEntity component) {
-        return component != null && supportsPlacementCapture(component.getClass());
+        if (component == null) return false;
+        if (supportsPlacementCapture(component.getClass())) return true;
+        ResourceLocation key = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(component.getType());
+        return key != null && supportsPlacementCaptureId(key.toString());
     }
 
     static boolean supportsPlacementCapture(Class<?> type) {
@@ -29,6 +34,11 @@ public final class NativeComponentOwnershipPolicy {
                 dev.lumareth.moremissiles.compat.createradars.block.entities.RadarControlNodeBlockEntity.class.isAssignableFrom(type) ||
                 dev.lumareth.moremissiles.block.entity.HardpointBlockEntity.class.isAssignableFrom(type) ||
                 dev.lumareth.moremissiles.block.entity.WingtipHardpointBlockEntity.class.isAssignableFrom(type);
+    }
+
+    /** Optional Air War support is keyed by the exact registry IDs, never by optional class linkage. */
+    static boolean supportsPlacementCaptureId(String registryId) {
+        return AirWarNativeControlsPolicy.placementCaptureType(registryId);
     }
 
     public static Endpoint betterMissilesEndpoint(BlockEntity component) {

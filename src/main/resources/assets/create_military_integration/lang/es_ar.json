@@ -107,5 +107,7 @@
   "cmi.control.bm.owner_mismatch": "El radar, el nodo de control y el hardpoint deben tener el mismo propietario confirmado.",
   "cmi.control.bm.link_invalid": "Este vínculo no coincide con una combinación nativa de radar, nodo de control y hardpoint.",
   "cmi.control.bm.link_source": "Iniciá el vínculo desde un radar o nodo de control compatible.",
-  "cmi.control.bm.link_expired": "La selección del vínculo caducó o cambió. Seleccioná otra vez el origen."
+  "cmi.control.bm.link_expired": "La selección del vínculo caducó o cambió. Seleccioná otra vez el origen.",
+  "cmi.airwar.access.denied": "Solo el propietario confirmado del componente Air War vigente puede usar este control desde cerca.",
+  "cmi.airwar.filter.invalid": "La lista de objetivos no es válida o es demasiado grande; no se hicieron cambios."
 }
