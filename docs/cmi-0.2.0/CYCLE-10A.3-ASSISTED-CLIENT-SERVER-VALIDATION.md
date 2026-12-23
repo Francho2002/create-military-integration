@@ -1,6 +1,6 @@
 # CMI 0.2.0 — Ciclo 10.A.3: Assisted Client–Server Validation
 
-**Estado:** EN CURSO — **NO-GO** para cerrar 10.A.3. No iniciar 10.B.
+**Estado:** **GO CONDICIONADO** autorizado por el Director para cerrar 10.A.3 e iniciar 10.B. Las pruebas manuales pendientes siguen como deuda; no se convierten en resultados PASS ni en compatibilidad funcional acreditada.
 
 **Baseline:** `51d3d836a3857a2b9b3934e3f4d608464c775248`
 **JAR CMI:** 699.381 bytes; SHA-256 `C45193F5022D527EBB2B82ECCDBBAA73D8233A1E8D3F1F914EA23E4296803F9E`.
@@ -83,7 +83,7 @@ Limitaciones: no hay capturas persistidas de pantalla; el egress de red no qued�
 - **Recursos:** no se midieron heap, TPS, MSPT ni tiempo controlado de conexión. No se infieren resultados de rendimiento.
 - **Estado del laboratorio:** A y C siguen escuchando únicamente en `127.0.0.1` porque los runners no admiten stdin. B/D se detuvieron normalmente. No se terminó ningún proceso a la fuerza.
 
-**Dictamen: NO-GO.** La conectividad base de A–D y la persistencia de un equipo de FTB Teams en B están acreditadas. No se cierra 10.A.3 porque los dos handlers Air War solicitados siguen sin ejecución funcional demostrada y el aislamiento de salida de red no fue verificado. No iniciar 10.B.
+**Estado técnico antes de la autorización de cierre:** NO-GO por handlers Air War sin prueba funcional, guiado post-reinicio no observado en C/D y egress no acreditado. La autorización del Director consignada abajo permite cerrar 10.A.3 con condiciones; no modifica esos resultados.
 
 ## Seguimiento de ejecución en C/D
 
@@ -116,4 +116,8 @@ No se modificó el firewall ni se declaró aislamiento de egreso. La lista anter
 
 Las nuevas evidencias de servidor/cliente fueron recolectadas en el laboratorio temporal, sin capturas PNG: C `evidence/C/20261223-203927` y D `evidence/D/20261223-203923`. El manifiesto de D confirma `ListenerPresent=False` tras la parada normal; el de C confirma `ListenerPresent=True` y los cuatro errores de recetas Warium CE.
 
-**Dictamen actualizado: NO-GO.** La persistencia en disco del equipo D quedó acreditada y D se detuvo correctamente, pero la GUI FTB post-reinicio y la ejecución funcional de los handlers Air War siguen pendientes. A y C no pudieron detenerse normalmente porque los runners perdieron stdin. El aislamiento de red de salida no se ha demostrado. Mantener Warnautics CE fuera del ciclo y no iniciar 10.B.
+## Autorización de cierre y transición
+
+El Director autoriza el **GO condicionado de 10.A.3** e inicia 10.B. Esta decisión es una autorización de secuenciación, no un resultado técnico adicional. Permanecen como deuda para la validación exhaustiva del candidato final: GUI/sincronización FTB Teams en C/D tras reinicio, ejecución funcional de ambos handlers Air War, prueba de rechazo con un segundo propietario autenticado, parada normal de los servidores A/C e aislamiento de egreso. Ninguno de esos elementos se declara PASS ni se usa para habilitar funciones bloqueadas.
+
+Warnautics CE permanece fuera. Las cuatro incidencias de recetas Warium CE no se corrigen en esta etapa. Las limitaciones de actuación montada Sable definidas en 09.C no se habilitan por este cierre condicionado.
