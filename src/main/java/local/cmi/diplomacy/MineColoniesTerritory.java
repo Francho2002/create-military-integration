@@ -62,6 +62,32 @@ public final class MineColoniesTerritory {
     /** The native index lookup does not load chunks. Unknown or overlapping native claims stay protected. */
     public static Status resolve(ServerLevel level, BlockPos position) {
         if (!MountedBlockReference.isPhysicalWorldPosition(level, position)) return Status.UNKNOWN;
+        return indexedStatus(level, position);
+    }
+
+    /** Native claim lookup only. Does not request a world chunk. Nonphysical plot positions
+     * are left to their native handlers and must never be interpreted as colony territory. */
+    enum PlacementScope { OUTSIDE, CLAIMED, UNKNOWN }
+
+    static PlacementScope placementScope(ServerLevel level, BlockPos position) {
+        if (level == null || position == null || level.getServer() == null || !level.getServer().isSameThread() ||
+                position.getY() < level.getMinBuildHeight() || position.getY() >= level.getMaxBuildHeight() ||
+                !level.getWorldBorder().isWithinBounds(position)) return PlacementScope.UNKNOWN;
+        Status status = indexedStatus(level, position);
+        if (status == Status.NOT_INSTALLED || status == Status.UNCLAIMED) return PlacementScope.OUTSIDE;
+        try {
+            var container = dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+            if (container == null) return PlacementScope.UNKNOWN;
+            if (container.getPlot(new ChunkPos(position)) != null) return PlacementScope.OUTSIDE;
+        } catch (RuntimeException | LinkageError unavailable) { return PlacementScope.UNKNOWN; }
+        return switch (status) {
+            case NOT_INSTALLED, UNCLAIMED -> PlacementScope.OUTSIDE;
+            case CLAIMED -> PlacementScope.CLAIMED;
+            case UNKNOWN -> PlacementScope.UNKNOWN;
+        };
+    }
+
+    private static Status indexedStatus(ServerLevel level, BlockPos position) {
         try {
             if (!ModList.get().isLoaded("minecolonies")) return Status.NOT_INSTALLED;
             IColonyManager manager = IColonyManager.getInstance();
@@ -72,6 +98,16 @@ public final class MineColoniesTerritory {
             if (status == Status.CLAIMED && IServerColonySaveData.getSaveData(level) == null) return Status.UNKNOWN;
             return status;
         } catch (RuntimeException | LinkageError unavailable) { return Status.UNKNOWN; }
+    }
+
+    /** Used only to avoid treating an unresolved native claim as open territory. */
+    static boolean hasIndexedClaim(ServerLevel level, BlockPos position) {
+        if (level == null || position == null) return false;
+        try {
+            var manager = IColonyManager.getInstance();
+            var claim = manager == null ? null : manager.getClaimData(level.dimension(), new ChunkPos(position));
+            return claim != null && claimStatus(claim) != Status.UNCLAIMED;
+        } catch (RuntimeException | LinkageError unavailable) { return false; }
     }
 
     /** Resolve native identity and the owner's current FTB team for this operation only. */
@@ -88,7 +124,7 @@ public final class MineColoniesTerritory {
         } catch (RuntimeException | LinkageError unavailable) { return new Inspection(Status.UNKNOWN, null); }
     }
 
-    static Status claimStatus(IChunkClaimData claim) {
+    public static Status claimStatus(IChunkClaimData claim) {
         if (claim == null) return Status.UNCLAIMED;
         try {
             int owner = claim.getOwningColony();
@@ -150,6 +186,17 @@ public final class MineColoniesTerritory {
 
     static boolean allowsNativeEdit(ServerLevel level, BlockPos position, ServerPlayer player, Action action,
                                     InteractionHand hand) {
+        return allowsNativeEdit(level, position, player, action, hand, false);
+    }
+
+    /** A native free-interaction or toggleable exception still needs independent CMI approval. */
+    static boolean allowsNativeInteractionException(ServerLevel level, BlockPos position, ServerPlayer player,
+                                                     Action action, InteractionHand hand) {
+        return allowsNativeEdit(level, position, player, action, hand, true);
+    }
+
+    private static boolean allowsNativeEdit(ServerLevel level, BlockPos position, ServerPlayer player, Action action,
+                                             InteractionHand hand, boolean nativeException) {
         Inspection inspection = inspect(level, position);
         if (inspection.status() == Status.NOT_INSTALLED || inspection.status() == Status.UNCLAIMED) return true;
         if (inspection.status() != Status.CLAIMED || inspection.colony() == null || player == null || action == null || hand == null ||
@@ -174,7 +221,7 @@ public final class MineColoniesTerritory {
             Colony rechecked = identity(current, level.dimension());
             boolean same = sameIdentity(identity, rechecked);
             return permitsEdit(state, pair, overlap, ftbAllows, same,
-                    same && current.getPermissions().hasPermission(player, action));
+                    same && (nativeException || current.getPermissions().hasPermission(player, action)));
         } catch (RuntimeException | LinkageError unavailable) { return false; }
     }
 

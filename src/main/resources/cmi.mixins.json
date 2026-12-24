@@ -113,7 +113,8 @@
     "warium.WariumRad1TickEffectProtectionMixin"
   ],
   "client": [
-    "client.diplomacy.MyTeamScreenMixin"
+    "client.diplomacy.MyTeamScreenMixin",
+    "client.diplomacy.ColonyMapTileMixin"
   ],
   "injectors": { "defaultRequire": 1 }
 }

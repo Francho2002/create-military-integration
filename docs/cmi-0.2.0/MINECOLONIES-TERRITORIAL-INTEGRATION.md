@@ -1,45 +1,41 @@
 # Integración territorial de MineColonies
 
-## Alcance y autoridad
+## Alcance
 
-La integración lee el índice nativo de colonias de MineColonies 1.1.1403 para Minecraft 1.21.1. El SHA-256 verificado del JAR es `C8D4373FFC8A76638C8EDF2BB6716F9209599032209C48D0D559B787F69A0561`, igual al fijado en `dependency-hashes.properties`.
+La autoridad de territorio es el índice nativo de MineColonies por dimensión y chunk. La identidad exige ID, nombre, entrada propietaria única y UUID coincidente. El equipo se resuelve en FTB Teams al decidir cada operación. Se mantienen las configuraciones existentes `enablecolonyprotection = true` y `pvp_mode = false`. No se modifica la configuración instalada ni se desactiva la protección nativa.
 
-`MineColoniesTerritory` identifica la colonia por dimensión e ID nativo, conserva su nombre y comprueba que la entrada de propietario, el rango propietario único y `getOwner()` coincidan. El equipo efectivo se resuelve de nuevo a través de FTB Teams para cada decisión. No se guarda una copia de la diplomacia ni se crean claims de FTB. Un propietario sin equipo resoluble, una reclamación contradictoria o una posición indeterminada no otorgan permisos.
+Se verificaron las firmas del JAR fijado de MineColonies y de FTB Chunks con `javap`. La consulta individual usa `IColonyManager.getClaimData(dimension, ChunkPos)` sin cargar chunks. La consulta masiva del mapa copia las claves del índice nativo y no crea claims.
 
-El índice consultado es `IColonyManager.getClaimData(dimension, ChunkPos)`. El bytecode de `ColonyManager`, `ColonyUtils` y `ChunkClaimData` confirma su uso nativo por chunk. Se consulta únicamente una posición física ya cargada; no se solicitan chunks ni tickets. Las coordenadas de almacenamiento de Sable no se tratan como posiciones físicas.
+## Protección e interacción
 
-## Política y conflictos
-
-| Situación | Resultado |
+| Operación | Política |
 | --- | --- |
-| Colonia identificada sin claim FTB superpuesto | Para editar o acceder a una construcción se exige permiso nativo de la colonia y una decisión diplomática actual compatible. |
-| Colonia y claim FTB del mismo equipo efectivo | Se exige además el permiso de interacción nativo de FTB Chunks para la acción concreta. |
-| Claims de equipos distintos, datos contradictorios o identidad desconocida | Se deniega la edición; no se crea una excepción por guerra. |
-| Territorio fuera de una colonia | Esta capa no modifica la decisión de los demás sistemas. |
-| Posición de plot, chunk no disponible o datos no resolubles | No se usa la posición como prueba de territorio físico. La protección nativa y las restricciones existentes siguen vigentes. |
+| Colocaciones múltiples | Cada posición se evalúa por separado. Las posiciones fuera de colonias no consumen el límite de 128 autorizaciones. Una posición protegida o indeterminada puede cancelar la operación completa. |
+| Rotura y colocación | Permiso nativo específico, diplomacia actual y permiso FTB correspondiente si hay solapamiento. Los claims incompatibles o indeterminados se deniegan. |
+| Interacción con bloques y entidades | Se consideran accesos a construcciones, bloques libres, elementos conmutables, contenedores, entidades, pociones y herramientas de escaneo según las ramas nativas. La excepción nativa no concede acceso FTB. |
+| Recogida, descarte y fluidos | Se aplican los permisos nativos de recogida, descarte y recogida de fluidos. Al rechazar un descarte se devuelve el objeto al inventario. |
+| Ataques a entidades | Se conservan las categorías nativas de ciudadano y otras entidades no hostiles y las restricciones de CMI. La protección de ciudadanos durante incursiones se conserva. |
+| Explosiones | Se respetan las opciones nativas de explosión y se eliminan únicamente efectos restantes dentro de colonias. No se restauran listas filtradas por otros sistemas. Las protecciones específicas de CMI siguen aplicándose. |
+| Coordenadas Sable | Las coordenadas internas no se interpretan como terreno físico. La capa no sustituye la autoridad de Sable Cleanup ni autoriza una operación montada. |
 
-Los eventos de rotura, colocación y acceso a construcciones usan los permisos nativos `BREAK_BLOCKS`, `BREAK_HUTS`, `PLACE_BLOCKS`, `PLACE_HUTS` y `ACCESS_HUTS`. Se respeta la cancelación de otros sistemas. Las colocaciones múltiples tienen un límite de 128 posiciones. La interacción de Cutters conserva la comprobación de rotura de FTB y la mano real. Las protecciones territoriales existentes para efectos gestionados siguen siendo conservadoras.
+No se concede una excepción de edición por guerra. La posición del evento y las reglas nativas determinan qué colonia se consulta. La protección propia de FTB y de otros mods continúa activa.
 
-Las declaraciones y la política territorial de CMI siguen procediendo de FTB Teams. La entrada en una colonia puede enviar el aviso existente de CMI al equipo propietario, con el limitador de avisos compartido. No se generan relaciones, comandos ni claims. Los permisos de administración de una colonia no se transforman en autorización general para otros efectos.
+La sustitución sigue siendo parcial. Las rutas nativas que no se exponen en los eventos anteriores, incluida la comprobación nativa de acciones a distancia, continúan dependiendo de MineColonies. No se recomienda desactivar su protección. La cobertura exacta de acciones indirectas y de otros mods permanece pendiente de QA.
+
+## PvP y diplomacia
+
+En el bytecode nativo, `pvp_mode` interviene en la excepción de incursiones de `checkEventCancellation`; no equivale por sí solo al permiso PvP de FTB Chunks. CMI añade un veto a ataques directos entre jugadores cuando cualquiera se encuentra en una colonia. Exige equipos distintos, hostilidad dirigida válida, ausencia de contradicciones, permisos nativos aplicables y permiso PvP de FTB en el territorio de la víctima cuando existe solapamiento. Los conflictos de claims se deniegan. El veto no habilita un ataque denegado por otro sistema ni concede excepciones de incursión. Los eventos de daño indirecto conservan las protecciones existentes y requieren QA específica.
 
 ## Mapa
 
-`ColonyMapService` entrega al cliente una lista limitada de centros y nombres de las colonias de la dimensión actual para las que el jugador tiene el permiso nativo `MAP_BORDER`. El servidor autentica la solicitud, limita su frecuencia y restringe la respuesta a 256 marcadores. El cliente utiliza `MapIconEvent` de FTB Chunks para mostrar campanas con nombre en el mapa y minimapa. Los marcadores no son claims ni consumen cuota; no modifican las fronteras. La representación inicial muestra centros, sin polígonos de perímetro. La lista se refresca al abrir el mapa y periódicamente mientras permanece abierto.
+El servidor envía nombres, centros y bordes reales de los chunks del índice nativo a jugadores con `MAP_BORDER`. El cliente dibuja los bordes sobre las teselas de FTB Chunks y muestra los nombres en los marcadores. Se respetan dimensiones y coordenadas negativas. No se crean claims, tickets ni consumo de cuota. La respuesta limita marcadores y bordes, omite datos no verificables y señala una instantánea incompleta si se supera el límite o falla la resolución. La API masiva nativa copia su índice antes de que CMI pueda comprobar su tamaño. La visualización y el orden de dibujo requieren QA de cliente.
 
-## Componentes antiguos
+## Reacreditación
 
-El propietario confirmado puede agacharse e interactuar con la mano principal vacía sobre una construcción nativa de su colonia. Tras la interacción, el servidor vuelve a comprobar jugador, alcance, instancia cargada, colonia, registro nativo de la construcción y permiso `MANAGE_HUTS`. Solo entonces puede crear un identificador administrativo nuevo en `NeoForgeData`. La posición y el NBT por sí solos no acreditan propiedad ni continuidad.
+La interacción original con la mano principal vacía y el jugador agachado solicita una comprobación en el servidor. Para construcciones de colonia se exige que la construcción cargada coincida con el registro nativo y con su propietario y permiso administrativo actual. El identificador administrativo versionado conserva dimensión y posición, y se invalida al observar una nueva colocación confirmada. No concede propiedad ni permisos operativos.
 
-El marcador es información administrativa auxiliar. Al leerlo se vuelve a contrastar la construcción con el registro nativo y el propietario vigente. Las colocaciones observadas y confirmadas eliminan marcadores copiados. Una copia externa de NBT que no pase por el evento de colocación puede ser indistinguible de una restauración legítima en la misma posición; el marcador no concede permisos. Los componentes sin evidencia nativa suficiente permanecen sin acreditar y requieren un mecanismo legítimo específico. No se hace una migración global.
+La reacreditación de otros componentes CMI queda pendiente hasta disponer de evidencia de propiedad independiente para cada clase. Los componentes que solo contienen `cmiOwner` o NBT histórico permanecen sin reacreditar. El marcador administrativo no sustituye las referencias operativas existentes. Una copia externa de NBT en la misma posición sin evento de colocación no puede distinguirse siempre de una restauración legítima. Las actuaciones montadas bloqueadas siguen bloqueadas.
 
-## Configuración y límites
+## Validación
 
-Se mantienen `enablecolonyprotection = true` y `pvp_mode = false` en la configuración de MineColonies. No se modifican configuraciones instaladas. La protección nativa continúa activa. Antes de sustituirla deberán validarse en QA los eventos de interacción, los permisos por rango, los conflictos con FTB, las protecciones independientes de entidades y las operaciones especiales de MineColonies. Esta entrega añade restricciones y representación administrativa; no certifica que sea seguro desactivar toda la protección nativa.
-
-El orden real de eventos, la visualización y actualización de iconos, las interacciones nativas y la persistencia tras reiniciar requieren pruebas jugables del candidato final. No se iniciaron Minecraft ni servidores para esta entrega.
-
-## Validación focalizada
-
-Con Java 21 se ejecutaron `verifyDependencies`, `compileJava`, `mineColoniesTerritoryRegression`, `wariumStructuralProtectionRegression`, `ftbTerritoryRegression`, `nativeConfigurationRegression` y `mountedBlockReferenceRegression` en modo offline. Pasaron las 42 aserciones territoriales nuevas y las comprobaciones de reacreditación, además de 157, 86 y 58 aserciones de las suites de Warium, FTB y configuración nativa, respectivamente. También pasó la regresión de referencias montadas. `git diff --check` pasó.
-
-Las regresiones ejercitan la clasificación de reclamaciones, identidad, cambios de equipo, conflictos, permisos independientes, serialización de marcadores y reacreditación. La inspección de bytecode verificó las firmas de las API nativas de colonia, permisos y mapa. Estas pruebas son deterministas y estructurales. La aceptación jugable queda pendiente.
+Compilación Java 21 y regresiones focalizadas de colonias, territorios FTB, configuración y referencias montadas en modo offline. Las pruebas cubren colocaciones fuera y dentro de colonias, límites, fronteras, permisos y serialización. Son comprobaciones deterministas y de bytecode. No se ejecutó Minecraft. Quedan para QA el orden real de eventos, las interacciones, el mapa, la persistencia tras reiniciar, la sincronización de PvP y los escenarios de incursión y Sable.

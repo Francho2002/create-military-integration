@@ -84,6 +84,7 @@ public final class ColonyMapClient {
         refreshedSnapshot = null;
         markers = java.util.List.of();
         ColonyMapClientDispatch.clear();
+        ColonyMapOverlay.clear();
     }
 
     private static final class ColonyMarker extends MapIcon.SimpleMapIcon {

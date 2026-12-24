@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import local.cmi.core.ColonyReaccreditationRegression;
 import local.cmi.core.Relation;
 import local.cmi.diplomacy.network.ColonyMapPayloads;
+import local.cmi.diplomacy.network.ColonyMapService;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -30,9 +31,43 @@ public final class MineColoniesTerritoryRegression {
         nativeClaims();
         nativeIdentity();
         diplomacyAndOverlap();
+        placementAndBorders();
         mapPayload();
         ColonyReaccreditationRegression.run();
         System.out.println("MineColonies territory regression passed: " + assertions + " assertions plus reaccreditation");
+    }
+
+    private static void placementAndBorders() {
+        var outside = MineColoniesTerritory.PlacementScope.OUTSIDE;
+        var claimed = MineColoniesTerritory.PlacementScope.CLAIMED;
+        var unknown = MineColoniesTerritory.PlacementScope.UNKNOWN;
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        check(MineColoniesEditProtection.allowsPlacements(java.util.Collections.nCopies(1000, outside),
+                s -> s, s -> { calls.incrementAndGet(); return false; }));
+        check(calls.get() == 0);
+        check(!MineColoniesEditProtection.allowsPlacements(List.of(outside, claimed), s -> s, s -> false));
+        check(MineColoniesEditProtection.allowsPlacements(List.of(outside, claimed, outside), s -> s, s -> true));
+        check(!MineColoniesEditProtection.allowsPlacements(List.of(outside, unknown), s -> s, s -> true));
+        check(MineColoniesEditProtection.allowsPlacements(java.util.Collections.nCopies(128, claimed), s -> s, s -> true));
+        check(!MineColoniesEditProtection.allowsPlacements(java.util.Collections.nCopies(129, claimed), s -> s, s -> true));
+        check(ColonyMapService.boundaryMask(7, i -> 7) == 0);
+        check(ColonyMapService.boundaryMask(7, i -> new int[]{7, 8, 0, 7}[i]) == 6);
+        check(ColonyMapService.boundaryMask(7, i -> i == 1 ? -1 : 7) == -1);
+        check(ColonyMapService.boundaryMask(0, i -> 0) == -1);
+        var enemy = pair(OTHER, TEAM, Relation.ENEMY, Relation.NEUTRAL, true, false, false, false, false);
+        var friend = pair(OTHER, TEAM, Relation.FRIEND, Relation.FRIEND, false, false, false, true, false);
+        check(ColonyPlayerProtection.hostilePair(enemy));
+        check(!ColonyPlayerProtection.hostilePair(friend));
+        check(!ColonyPlayerProtection.hostilePair(pair(OTHER, TEAM, Relation.ENEMY, Relation.ENEMY,
+                true, true, true, false, true)));
+        var colony = new MineColoniesTerritory.Colony(Level.OVERWORLD, 7, "North", OWNER, TEAM, BlockPos.ZERO);
+        var open = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.UNCLAIMED, null, null, false, false, false, false);
+        var closed = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM, null, false, false, false, false);
+        var pvp = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM, null, false, false, true, false);
+        check(ColonyPlayerProtection.territoryMatches(enemy, colony, open));
+        check(!ColonyPlayerProtection.territoryMatches(enemy, colony, closed));
+        check(ColonyPlayerProtection.territoryMatches(enemy, colony, pvp));
+        check(!ColonyPlayerProtection.territoryMatches(friend, colony, pvp));
     }
 
     private static void nativeClaims() {
@@ -141,7 +176,8 @@ public final class MineColoniesTerritoryRegression {
 
     private static void mapPayload() {
         var marker = new ColonyMapPayloads.Marker(7, "North", new BlockPos(-30, 64, 100));
-        var response = new ColonyMapPayloads.Response(ResourceLocation.parse("minecraft:overworld"), List.of(marker));
+        var response = new ColonyMapPayloads.Response(ResourceLocation.parse("minecraft:overworld"), List.of(marker),
+                List.of(new ColonyMapPayloads.Boundary(7, -3, 6, ColonyMapPayloads.NORTH | ColonyMapPayloads.WEST)), true);
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             ColonyMapPayloads.Response.CODEC.encode(buffer, response);
@@ -153,6 +189,14 @@ public final class MineColoniesTerritoryRegression {
             try { ColonyMapPayloads.Response.CODEC.decode(buffer); }
             catch (IllegalArgumentException expected) { rejected = true; }
             check(rejected);
+            buffer.clear();
+            var incomplete = new ColonyMapPayloads.Response(response.dimension(), List.of(marker), List.of(), false);
+            ColonyMapPayloads.Response.CODEC.encode(buffer, incomplete);
+            check(incomplete.equals(ColonyMapPayloads.Response.CODEC.decode(buffer)));
+            boolean invalid = false;
+            try { new ColonyMapPayloads.Boundary(7, 0, 0, 16); }
+            catch (IllegalArgumentException expected) { invalid = true; }
+            check(invalid);
         } finally { buffer.release(); }
     }
 
