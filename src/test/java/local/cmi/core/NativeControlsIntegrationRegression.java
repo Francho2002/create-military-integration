@@ -111,7 +111,8 @@ public final class NativeControlsIntegrationRegression {
         String links = Files.readString(Path.of("src/main/java/local/cmi/core/NativeRadarDataLinkControls.java"));
         String service = Files.readString(Path.of("src/main/java/local/cmi/core/NativeConfigurationService.java"));
         check(controls.contains("NativeConfigurationService.authorize") && controls.contains("CiwsCoordinator.enableError") &&
-                        controls.contains("CiwsCoordinator.setEnabled") && controls.contains("mount.sendData()"),
+                        controls.contains("CiwsCoordinator.setEnabled") && controls.contains("disableNonExecutableMounted") &&
+                        controls.contains("MountedBlockReference.currentForLoadedComponent") && controls.contains("mount.sendData()"),
                 "CIWS value-box changes reauthorize server-side readiness and synchronize the confirmed state");
         check(controls.contains("cycleGuidanceMode") && controls.contains("persistGuidanceMode") &&
                         controls.contains("RadarSpearAutomation.enableError") && controls.contains("RadarSpearAutomation.setEnabled") &&
@@ -145,6 +146,13 @@ public final class NativeControlsIntegrationRegression {
         check(links.contains("RadarDataLinkEndpointType.CUSTOM") && links.contains("CombatServices.sableSubLevelAt") &&
                         !links.contains("MountedBlockReference.sable("),
                 "only loaded world endpoints are exposed and the Sable execution route remains closed");
+        check(controls.contains("reference.space() == MountedBlockReference.Space.SABLE") &&
+                        controls.contains("component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity") &&
+                        controls.contains("component instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity") &&
+                        controls.contains("component instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity") &&
+                        Files.readString(Path.of("src/main/java/local/cmi/missiles/RadarSpearAutomation.java"))
+                                .contains("mountedOrUnknown(level, pos)"),
+                "only compact mounts and loaded/empty Radar Spear components enter current Sable identity authorization; automatic fire stays blocked without a native link");
         check(!controls.contains("hasPermission") && !links.contains("hasPermission"),
                 "native owner controls do not require OP");
 

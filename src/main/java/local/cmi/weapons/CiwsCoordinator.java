@@ -203,10 +203,9 @@ public final class CiwsCoordinator {
 
     /** Disables a plot-mounted mode without treating the plot storage position as a world reservation key. */
     public static void disableNonExecutableMounted(CompactCannonMountBlockEntity mount) {
-        mount.getPersistentData().putBoolean(MODE, false);
-        clearDeferred(mount.getPersistentData());
-        if (mount.getLevel() instanceof ServerLevel level)
-            MOTION.clearMount(level.dimension().location().toString(), mount.getBlockPos().asLong());
+        CompoundTag data = mount.getPersistentData();
+        data.putBoolean(MODE, false);
+        clearTransientModeState(data);
         mount.setChanged();
     }
 

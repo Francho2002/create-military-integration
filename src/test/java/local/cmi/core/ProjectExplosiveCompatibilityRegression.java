@@ -202,7 +202,7 @@ public final class ProjectExplosiveCompatibilityRegression {
         check(cbcRecognition && neoWarfareRecognition && wariumNeutralization &&
                 !CombatServices.legacyProjectileClassification(net.minecraft.world.entity.projectile.AbstractArrow.class,
                         "projectexplosive:small_bomb", true) &&
-                combat.contains("NeutralizationPolicy.allows(registryId,legacyProjectileClassification"),
+                combat.contains("NeutralizationPolicy.allows(registryId,recognized)"),
                 "production keeps legacy CBC/Warium recognition distinct from centralized destructive permission");
         check(combat.contains("currentNeutralizationCandidate(level,observer,observed)") &&
                 combat.contains("return candidate!=null&&candidate.execute()") &&

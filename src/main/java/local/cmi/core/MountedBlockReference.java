@@ -99,6 +99,36 @@ public record MountedBlockReference(Space space, ResourceLocation dimension, UUI
         }
     }
 
+    /** Builds a current reference from an already loaded parent-level BlockEntity without loading chunks. */
+    public static Optional<MountedBlockReference> currentForLoadedComponent(ServerLevel parent, BlockEntity component) {
+        if (parent == null || component == null || component.isRemoved() || component.getLevel() != parent ||
+                parent.getServer() == null || !parent.getServer().isSameThread() ||
+                !parent.hasChunkAt(component.getBlockPos()) || parent.getBlockEntity(component.getBlockPos()) != component)
+            return Optional.empty();
+        BlockPos stored = component.getBlockPos();
+        try {
+            UUID shipId = CombatServices.sableSubLevelAt(parent, stored);
+            if (shipId == null) {
+                MountedBlockReference world = world(parent.dimension().location(), stored);
+                return world.resolve(parent).filter(resolved -> resolved.blockEntity() == component)
+                        .map(ignored -> world);
+            }
+            ServerSubLevelContainer container = ServerSubLevelContainer.getContainer(parent);
+            if (container == null || !(container.getSubLevel(shipId) instanceof ServerSubLevel ship) || ship.isRemoved() ||
+                    !shipId.equals(ship.getUniqueId()) || ship.getLevel() != parent || ship.getPlot() == null)
+                return Optional.empty();
+            LevelPlot plot = ship.getPlot();
+            BlockPos local = localPositionFromStored(plot, stored, parent.getMinBuildHeight(), parent.getMaxBuildHeight());
+            if (local == null) return Optional.empty();
+            MountedBlockReference reference = currentSableComponent(parent, shipId, local).orElse(null);
+            if (reference == null) return Optional.empty();
+            return reference.resolve(parent).filter(resolved -> resolved.blockEntity() == component &&
+                    resolved.storedPosition().equals(stored)).map(ignored -> reference);
+        } catch (RuntimeException | LinkageError unavailable) {
+            return Optional.empty();
+        }
+    }
+
     public CompoundTag save() {
         CompoundTag tag = new CompoundTag();
         tag.putString("space", space.name());
@@ -209,6 +239,29 @@ public record MountedBlockReference(Space space, ResourceLocation dimension, UUI
         long z = (long) globalChunk.z * 16L + Math.floorMod(localPosition.getZ(), 16);
         if (x < Integer.MIN_VALUE || x > Integer.MAX_VALUE || z < Integer.MIN_VALUE || z > Integer.MAX_VALUE) return null;
         return new BlockPos((int)x, localPosition.getY(), (int)z);
+    }
+
+    /** Inverse X/Z mapping for an already-resolved plot chunk; callers must validate plot membership and round-trip. */
+    public static BlockPos localPositionFromStored(ChunkPos localChunk, BlockPos storedPosition,
+                                                   int minBuildHeight, int maxBuildHeight) {
+        if (localChunk == null || storedPosition == null || storedPosition.getY() < minBuildHeight ||
+                storedPosition.getY() >= maxBuildHeight) return null;
+        long x = (long)localChunk.x * 16L + Math.floorMod(storedPosition.getX(), 16);
+        long z = (long)localChunk.z * 16L + Math.floorMod(storedPosition.getZ(), 16);
+        if (x < 0 || x > Integer.MAX_VALUE || z < 0 || z > Integer.MAX_VALUE) return null;
+        return new BlockPos((int)x, storedPosition.getY(), (int)z);
+    }
+
+    private static BlockPos localPositionFromStored(LevelPlot plot, BlockPos storedPosition,
+                                                    int minBuildHeight, int maxBuildHeight) {
+        if (plot == null || storedPosition == null) return null;
+        ChunkPos storedChunk = new ChunkPos(storedPosition);
+        if (!plot.contains(storedChunk)) return null;
+        ChunkPos localChunk = plot.toLocal(storedChunk);
+        if (localChunk == null || !storedChunk.equals(plot.toGlobal(localChunk))) return null;
+        BlockPos local = localPositionFromStored(localChunk, storedPosition, minBuildHeight, maxBuildHeight);
+        return local != null && storedPosition.equals(storedBlockPosition(local, storedChunk, minBuildHeight, maxBuildHeight))
+                ? local : null;
     }
 
     private Optional<Resolved> resolveWorld(ServerLevel level) {

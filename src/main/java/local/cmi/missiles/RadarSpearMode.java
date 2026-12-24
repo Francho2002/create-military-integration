@@ -1,6 +1,8 @@
 package local.cmi.missiles;
 
 import local.cmi.core.TargetId;
+import local.cmi.core.MountedBlockReference;
+import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 
@@ -21,6 +23,17 @@ public final class RadarSpearMode {
             if (!source.contains(key, 99) || !Double.isFinite(source.getDouble(key))) return false;
         }
         return true;
+    }
+
+    /** A managed launch must retain the owner who authorized the component's current configuration. */
+    public static boolean configurationOwnerMatches(CompoundTag source, UUID currentOwner) {
+        return source != null && currentOwner != null && source.hasUUID("cmiOwner") &&
+                currentOwner.equals(source.getUUID("cmiOwner"));
+    }
+
+    /** Current storage-space projectile spawn coordinates have no verified Sable physical transform, so managed Sable launches stay closed. */
+    public static boolean managedLaunchSourceAllowed(MountedBlockReference.Space space) {
+        return space == MountedBlockReference.Space.WORLD;
     }
 
     /** Resolve a launcher's optional explicit warhead profile without changing legacy defaults. */

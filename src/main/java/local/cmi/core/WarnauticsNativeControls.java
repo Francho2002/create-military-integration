@@ -41,7 +41,6 @@ public final class WarnauticsNativeControls {
         if (position == null || level.getServer() == null || !level.getServer().isSameThread() ||
                 !level.hasChunkAt(position)) return false;
         try {
-            if (CombatServices.sableSubLevelAt(level, position) != null) return false;
             String componentId = blockEntityId(level.getBlockEntity(position));
             return WarnauticsNativeControlsPolicy.radarSettingsComponentId(componentId) &&
                     authorizedCurrentOwner(level, serverPlayer, position, componentId);
@@ -104,17 +103,20 @@ public final class WarnauticsNativeControls {
                                                    BlockPos position, String expectedComponentId) {
         if (level == null || player == null || position == null || expectedComponentId == null ||
                 level.getServer() == null || !level.getServer().isSameThread() || player.level() != level ||
-                !level.hasChunkAt(position) || player.distanceToSqr(Vec3.atCenterOf(position)) > CONFIG_REACH_SQR)
+                !level.hasChunkAt(position))
             return false;
         try {
-            if (CombatServices.sableSubLevelAt(level, position) != null) return false;
             BlockEntity component = level.getBlockEntity(position);
             if (component == null || component.isRemoved() || component.getLevel() != level ||
                     !component.getBlockPos().equals(position)) return false;
             var key = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(component.getType());
             if (key == null || !expectedComponentId.equals(key.toString())) return false;
-            Actor actor = CombatServices.actor(level, position);
-            return CombatServices.identityConfirmed(level, actor) && player.getUUID().equals(actor.owner());
+            MountedBlockReference reference = MountedBlockReference.currentForLoadedComponent(level, component).orElse(null);
+            if (reference == null) return false;
+            NativeConfigurationService.Authorization authorization =
+                    NativeConfigurationService.authorize(level, player, reference, component);
+            return authorization.allowed() && authorization.owner() != null &&
+                    player.getUUID().equals(authorization.owner().owner());
         } catch (RuntimeException | LinkageError unavailable) {
             return false;
         }

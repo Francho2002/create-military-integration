@@ -12,6 +12,7 @@ import net.minecraft.world.phys.Vec3;
 import local.cmi.core.Actor;
 import local.cmi.core.CombatServices;
 import local.cmi.core.MilitaryContact;
+import local.cmi.core.MountedBlockReference;
 import local.cmi.core.SableFirstHit;
 import local.cmi.core.TargetId;
 import local.cmi.core.TrajectorySafety;
@@ -31,12 +32,28 @@ public final class RadarSpearBridge {
             RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=invalid_managed_marker launcher=" + pos);
             return false;
         }
-        CompoundTag t = missile.getPersistentData();
-        Actor actor = CombatServices.actor(level, pos);
-        if (actor.owner() == null || !RadarSpearMode.hasDesignation(source)) {
-            RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=" + (actor.owner() == null ? "owner_missing" : "designation_missing") + " launcher=" + pos);
+        if (!level.hasChunkAt(pos) || launcher.isRemoved() || launcher.getLevel() != level ||
+                level.getBlockEntity(pos) != launcher) {
+            RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=launcher_replaced_or_unavailable launcher=" + pos);
             return false;
         }
+        MountedBlockReference reference = MountedBlockReference.currentForLoadedComponent(level, launcher).orElse(null);
+        Actor actor = reference == null ? null : reference.actor(level);
+        boolean automaticMalformed = source.contains("cmiRadarAuto") && !source.contains("cmiRadarAuto", net.minecraft.nbt.Tag.TAG_BYTE);
+        if (actor == null || actor.owner() == null || !CombatServices.identityConfirmed(level, actor) ||
+                !RadarSpearMode.configurationOwnerMatches(source, actor.owner()) || automaticMalformed ||
+                !RadarSpearMode.managedLaunchSourceAllowed(reference == null ? null : reference.space()) ||
+                !RadarSpearMode.hasDesignation(source)) {
+            String reason = actor == null || actor.owner() == null ? "owner_missing" :
+                    !CombatServices.identityConfirmed(level, actor) ? "owner_unconfirmed" :
+                    !RadarSpearMode.configurationOwnerMatches(source, actor.owner()) ? "configured_owner_changed" :
+                    automaticMalformed ? "automatic_state_malformed" :
+                    !RadarSpearMode.managedLaunchSourceAllowed(reference == null ? null : reference.space())
+                            ? "mounted_physical_spawn_contract_unverified" : "designation_missing";
+            RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=" + reason + " launcher=" + pos);
+            return false;
+        }
+        CompoundTag t = missile.getPersistentData();
         Vec3 point = new Vec3(source.getDouble("TargetX"), source.getDouble("TargetY"), source.getDouble("TargetZ"));
         if (!Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z) || !level.hasChunkAt(BlockPos.containing(point))) {
             RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=target_point_invalid_or_unloaded point=" + RadarSpearDiagnostics.vec(point));

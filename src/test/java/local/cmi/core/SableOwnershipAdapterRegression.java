@@ -163,9 +163,14 @@ public final class SableOwnershipAdapterRegression {
         check(combat.contains("actorWithNativeIff(subLevelId,ownership,computer.owner(),computer.iffCode())") &&
                         mounted.contains("actorWithNativeIff(shipUuid, ownership, computer.owner(), computer.iffCode())"),
                 "direct and mounted Sable ballistic computers use the guarded production IFF resolver");
-        check(combat.contains("NeutralizationPolicy.allows(registryId,legacyProjectileClassification") &&
-                        !combat.contains("projectexplosive:"),
-                "entity attribution change leaves destructive permission routing separate and data-driven");
+        boolean warnauticsAim9Recognized = CombatServices.legacyProjectileClassification(
+                net.minecraft.world.entity.projectile.AbstractArrow.class, "cbc_more_content:aim9", true);
+        boolean warnauticsAim9Neutralizable = CombatServices.neutralizableClassification(
+                "cbc_more_content:aim9", net.minecraft.world.entity.projectile.AbstractArrow.class, true);
+        check(warnauticsAim9Recognized && !warnauticsAim9Neutralizable &&
+                        combat.contains("NeutralizationPolicy.allows(registryId,recognized)") &&
+                        combat.contains("WarnauticsNativeControlsPolicy.projectileId(registryId)"),
+                "Warnautics Aim-9 recognition stays separate from the existing neutralization allowlist");
         check(ShipOwnership.ownerRelation(ownerA, ownerA, false, true) == Relation.FRIEND, "same-owner rule remains friendly");
         check(ShipOwnership.ownerRelation(ownerA, ownerB, true, true) == Relation.FRIEND, "IFF ally overrides hostility");
         check(ShipOwnership.ownerRelation(ownerA, ownerB, false, false) == Relation.NEUTRAL, "non-hostile known owner remains neutral");

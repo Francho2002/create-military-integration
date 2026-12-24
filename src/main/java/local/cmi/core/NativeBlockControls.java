@@ -153,8 +153,14 @@ public final class NativeBlockControls {
 
     private static NativeConfigurationService.Authorization authorize(ServerLevel level, ServerPlayer player,
                                                                        BlockPos pos, BlockEntity component) {
-        return NativeConfigurationService.authorize(level, player,
-                MountedBlockReference.world(level.dimension().location(), pos), component);
+        MountedBlockReference reference = MountedBlockReference.currentForLoadedComponent(level, component).orElse(null);
+        if (reference == null || reference.space() == MountedBlockReference.Space.WORLD && !reference.position().equals(pos) ||
+                reference.space() == MountedBlockReference.Space.SABLE &&
+                        !(component instanceof riftyboi.cbcmodernwarfare.cannon_control.compact_mount.CompactCannonMountBlockEntity ||
+                                component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity ||
+                                component instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity))
+            return NativeConfigurationService.authorize(level, player, null, component);
+        return NativeConfigurationService.authorize(level, player, reference, component);
     }
 
     private static void sync(BlockEntity component) {
@@ -222,7 +228,17 @@ public final class NativeBlockControls {
                 tell(serverPlayer, "cmi.control.stale");
                 return;
             }
-            CiwsCoordinator.setEnabled(level, mount, enabled);
+            if (authorization.reference().space() == MountedBlockReference.Space.SABLE) {
+                if (enabled) {
+                    refreshValue();
+                    mount.sendData();
+                    tell(serverPlayer, "cmi.control.ciws.enable_rejected");
+                    return;
+                }
+                CiwsCoordinator.disableNonExecutableMounted(mount);
+            } else {
+                CiwsCoordinator.setEnabled(level, mount, enabled);
+            }
             setValue(enabled ? 1 : 0);
             mount.sendData();
             tell(serverPlayer, enabled ? "cmi.control.ciws.enabled" : "cmi.control.ciws.disabled");

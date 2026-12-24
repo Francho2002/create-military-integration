@@ -32,6 +32,14 @@ public final class RadarSpearModeRegression {
         require(!RadarSpearMode.hasDesignation(launcher));
         launcher.putString("cmiManaged", "malformed");
         require(RadarSpearMode.launchMode(launcher) == RadarSpearMode.LaunchMode.INVALID);
+        java.util.UUID configuredOwner = java.util.UUID.fromString("f8cc0fb1-ecb5-4488-8a80-661a5d8b96d4");
+        launcher.putUUID("cmiOwner", configuredOwner);
+        require(RadarSpearMode.configurationOwnerMatches(launcher, configuredOwner));
+        require(!RadarSpearMode.configurationOwnerMatches(launcher, java.util.UUID.randomUUID()));
+        require(!RadarSpearMode.configurationOwnerMatches(new CompoundTag(), configuredOwner));
+        require(RadarSpearMode.managedLaunchSourceAllowed(local.cmi.core.MountedBlockReference.Space.WORLD));
+        require(!RadarSpearMode.managedLaunchSourceAllowed(local.cmi.core.MountedBlockReference.Space.SABLE));
+        require(!RadarSpearMode.managedLaunchSourceAllowed(null));
         CompoundTag managed = new CompoundTag();
         managed.putBoolean("cmiManaged", true);
         var target = java.util.UUID.randomUUID();
@@ -54,6 +62,11 @@ public final class RadarSpearModeRegression {
         require(bridge.contains("RadarSpearMode.managed(t) && !validManaged(level, missile)"));
         require(bridge.indexOf("RadarSpearImpact.arm(t, actor") < bridge.indexOf("t.putBoolean(\"cmiManaged\", true)"));
         require(bridge.contains("RadarSpearMode.launchProfile(source, target.get().id(), target.get().projectile())"));
+        require(bridge.contains("MountedBlockReference.currentForLoadedComponent(level, launcher)"));
+        require(bridge.contains("reference.actor(level)"));
+        require(bridge.contains("RadarSpearMode.configurationOwnerMatches(source, actor.owner())"));
+        require(bridge.contains("level.getBlockEntity(pos) != launcher"));
+        require(bridge.contains("mounted_physical_spawn_contract_unverified"));
         require(bridge.contains("!CombatServices.recordLaunchAttribution(t,level,actor)"));
         require(bridge.contains("CombatServices.clearLaunchAttribution(t);") && !bridge.contains("CombatServices.markLaunchAttribution("));
         require(bridge.contains("RadarSpearAreaDamage.impact(level, missile, hit, from, to)"));
@@ -61,6 +74,8 @@ public final class RadarSpearModeRegression {
         require(hook.contains("ordinal = 3") && hook.contains("captureLaunch(server, projectile, pos)"));
         String entityHook = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/mixin/missiles/RadarSpearEntityMixin.java"));
         require(entityHook.contains("RadarSpearBridge.preflight(server, self)"));
+        String automation = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/missiles/RadarSpearAutomation.java"));
+        require(automation.contains("mountedOrUnknown(level, pos)"));
         require(!bridge.contains("b.putDouble(\"TargetX\""));
         System.out.println("Radar Spear mode regression checks passed");
     }

@@ -5,9 +5,6 @@ import dev.lumareth.moremissiles.compat.createradars.block.entities.RadarControl
 import dev.lumareth.moremissiles.item.item.RadarToolkitItem;
 import dev.lumareth.moremissiles.utils.ModDataComponents;
 import dev.lumareth.moremissiles.utils.itemstates.ToolkitMode;
-import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
-import dev.ryanhcode.sable.sublevel.ServerSubLevel;
-import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -21,7 +18,6 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
@@ -284,29 +280,7 @@ public final class BetterMissilesNativeControls {
     }
 
     private static MountedBlockReference referenceForLoadedComponent(ServerLevel level, BlockEntity component) {
-        if (level == null || component == null || component.isRemoved() || component.getLevel() != level ||
-                level.getServer() == null || !level.getServer().isSameThread() || !level.hasChunkAt(component.getBlockPos()) ||
-                level.getBlockEntity(component.getBlockPos()) != component) return null;
-        BlockPos stored = component.getBlockPos();
-        try {
-            UUID shipId = CombatServices.sableSubLevelAt(level, stored);
-            if (shipId == null) return MountedBlockReference.world(level.dimension().location(), stored);
-            ServerSubLevelContainer container = ServerSubLevelContainer.getContainer(level);
-            if (container == null || !(container.getSubLevel(shipId) instanceof ServerSubLevel ship) || ship.isRemoved() ||
-                    !shipId.equals(ship.getUniqueId()) || ship.getLevel() != level) return null;
-            LevelPlot plot = ship.getPlot();
-            ChunkPos storedChunk = new ChunkPos(stored);
-            if (!plot.contains(storedChunk)) return null;
-            ChunkPos localChunk = plot.toLocal(storedChunk);
-            if (!storedChunk.equals(plot.toGlobal(localChunk))) return null;
-            long x = (long) localChunk.x * 16L + Math.floorMod(stored.getX(), 16);
-            long z = (long) localChunk.z * 16L + Math.floorMod(stored.getZ(), 16);
-            if (x < 0 || x > Integer.MAX_VALUE || z < 0 || z > Integer.MAX_VALUE) return null;
-            BlockPos local = new BlockPos((int) x, stored.getY(), (int) z);
-            return MountedBlockReference.currentSableComponent(level, shipId, local).orElse(null);
-        } catch (RuntimeException | LinkageError unavailable) {
-            return null;
-        }
+        return MountedBlockReference.currentForLoadedComponent(level, component).orElse(null);
     }
 
     private static InteractionResult rejectAuthorization(ServerPlayer player, ItemStack toolkit,

@@ -67,6 +67,7 @@ public final class RadarSpearAutomation {
     public static String enableError(ServerLevel level, BlockPos pos, UUID player) {
         BlockEntity be = level.getBlockEntity(pos);
         if (!(be instanceof RadarSpearMissileHardpointBlockEntity)) return "position is not a loaded Radar Spear hardpoint";
+        if (mountedOrUnknown(level, pos)) return "automatic Radar Spear fire is unavailable for Sable-mounted hardpoints until the native radar link is verified";
         CompoundTag data = be.getPersistentData();
         Actor owner = CombatServices.actor(level, pos);
         if (owner.owner() == null || !owner.owner().equals(player)) return "the hardpoint must have this player's CMI ownership";
@@ -144,6 +145,10 @@ public final class RadarSpearAutomation {
         BlockEntity launcher = level.getBlockEntity(pos);
         if (!(launcher instanceof RadarSpearMissileHardpointBlockEntity)) return;
         CompoundTag data = launcher.getPersistentData();
+        if (mountedOrUnknown(level, pos)) {
+            clearLockAndRestore(data, launcher);
+            return;
+        }
         if (!data.contains(AUTO, Tag.TAG_BYTE) || !data.getBoolean(AUTO)) {
             clearLockAndRestore(data, launcher);
             return;
@@ -213,6 +218,7 @@ public final class RadarSpearAutomation {
 
     /** Revalidates the selected live radar track at Warium's exact spawn redirect. */
     public static boolean authorizesLaunch(ServerLevel level, BlockPos pos, UUID targetId, Vec3 designatedPoint) {
+        if (mountedOrUnknown(level, pos)) return false;
         BlockEntity launcher = level.getBlockEntity(pos);
         if (!(launcher instanceof RadarSpearMissileHardpointBlockEntity) || !controls(level, pos) || !readyLoadedHardpoint(level, pos, launcher)) return false;
         CompoundTag data = launcher.getPersistentData();
@@ -372,5 +378,17 @@ public final class RadarSpearAutomation {
 
     private static boolean finite(Vec3 point) {
         return point != null && Double.isFinite(point.x) && Double.isFinite(point.y) && Double.isFinite(point.z);
+    }
+
+    private static boolean mountedOrUnknown(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null || level.getServer() == null || !level.getServer().isSameThread()) return true;
+        try {
+            if (!level.hasChunkAt(pos)) return true;
+            BlockEntity component = level.getBlockEntity(pos);
+            if (!(component instanceof RadarSpearMissileHardpointBlockEntity)) return true;
+            MountedBlockReference reference = MountedBlockReference.currentForLoadedComponent(level, component).orElse(null);
+            return reference == null || reference.space() == MountedBlockReference.Space.SABLE;
+        }
+        catch (RuntimeException | LinkageError unavailable) { return true; }
     }
 }

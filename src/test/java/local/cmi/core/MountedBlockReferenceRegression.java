@@ -136,6 +136,14 @@ public final class MountedBlockReferenceRegression {
 
         BlockPos stored = MountedBlockReference.storedBlockPosition(local, new ChunkPos(129, -50), -64, 320);
         check(new BlockPos(2065, 80, -798).equals(stored), "local X/Z map through the selected plot chunk; Y is preserved");
+        check(local.equals(MountedBlockReference.localPositionFromStored(new ChunkPos(local), stored, -64, 320)) &&
+                        stored.equals(MountedBlockReference.storedBlockPosition(
+                                MountedBlockReference.localPositionFromStored(new ChunkPos(local), stored, -64, 320),
+                                new ChunkPos(stored), -64, 320)),
+                "loaded Sable endpoints invert the stored plot chunk and round-trip without changing block identity");
+        check(MountedBlockReference.localPositionFromStored(new ChunkPos(Integer.MAX_VALUE, 0), stored, -64, 320) == null &&
+                        MountedBlockReference.localPositionFromStored(new ChunkPos(1, 1), stored, 320, 321) == null,
+                "inverse plot mapping rejects overflow and invalid build height");
         check(MountedBlockReference.storedBlockPosition(new BlockPos(-1, 80, 0), new ChunkPos(129, -50), -64, 320) == null,
                 "negative plot-local X rejected");
         check(MountedBlockReference.storedBlockPosition(new BlockPos(1, 320, 0), new ChunkPos(129, -50), -64, 320) == null,

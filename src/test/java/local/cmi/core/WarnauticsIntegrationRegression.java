@@ -1,5 +1,7 @@
 package local.cmi.core;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Set;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +25,13 @@ public final class WarnauticsIntegrationRegression {
     }
 
     private static void ownershipAndNativeConfigurationBoundary() {
+        java.util.UUID owner = java.util.UUID.fromString("f8cc0fb1-ecb5-4488-8a80-661a5d8b96d4");
+        java.util.UUID other = java.util.UUID.fromString("d53e1e78-8cdb-40aa-a01b-770ec21fb17a");
+        check(NativeConfigurationService.decide(new NativeConfigurationService.AccessFacts(true, true, true, true,
+                        true, true, true, true, owner, owner, true)) == NativeConfigurationService.Denial.NONE &&
+                        NativeConfigurationService.decide(new NativeConfigurationService.AccessFacts(true, true, true, true,
+                                true, true, true, true, owner, other, true)) == NativeConfigurationService.Denial.OWNER_MISMATCH,
+                "mounted settings retain current confirmed owner authorization and reject a different player");
         String[] captured = {
                 "cbc_more_content:aim9", "cbc_more_content:c4", "cbc_more_content:cruise_missile",
                 "cbc_more_content:unguided_rocket", "cbc_more_content:rocket_pod",
@@ -42,6 +51,33 @@ public final class WarnauticsIntegrationRegression {
                 "native radar settings accept only the three audited Create: Radars component types");
         check(!WarnauticsNativeControlsPolicy.radarSettingsComponentId("create_radar:unknown"),
                 "unknown radar component does not inherit configuration access");
+        String controls;
+        try { controls = Files.readString(Path.of("src/main/java/local/cmi/core/WarnauticsNativeControls.java")); }
+        catch (java.io.IOException failure) { throw new AssertionError("cannot inspect production Warnautics controls", failure); }
+        int ownerGateStart = controls.indexOf("private static boolean authorizedCurrentOwner(");
+        int ownerGateEnd = controls.indexOf("/** Gate at the native launch entry", ownerGateStart);
+        String ownerGate = ownerGateStart < 0 || ownerGateEnd < 0 ? "" : controls.substring(ownerGateStart, ownerGateEnd);
+        check(ownerGate.contains("MountedBlockReference.currentForLoadedComponent(level, component)") &&
+                        ownerGate.contains("NativeConfigurationService.authorize(level, player, reference, component)") &&
+                        ownerGate.contains("authorization.owner().owner()") && !ownerGate.contains("sableSubLevelAt"),
+                "Warnautics settings reuse current Sable component identity, Cleanup ownership, and the shared server/range authorization gate");
+        int radarGateStart = controls.indexOf("public static boolean authorizedRadarSettingsPayload(");
+        int radarGateEnd = controls.indexOf("/** The native DropBombBlock", radarGateStart);
+        String radarGate = radarGateStart < 0 || radarGateEnd < 0 ? "" : controls.substring(radarGateStart, radarGateEnd);
+        check(radarGate.contains("radarSettingsComponentId(componentId)") &&
+                        radarGate.contains("authorizedCurrentOwner(level, serverPlayer, position, componentId)") &&
+                        !radarGate.contains("sableSubLevelAt"),
+                "only exact audited radar settings components can use the shared mounted authorization path");
+        check(controls.contains("public static boolean allowMissileLaunch") &&
+                        controls.contains("CombatServices.sableSubLevelAt(level, launchpadPosition) != null") &&
+                        controls.contains("CombatServices.sableSubLevelAt(level, interceptorPosition) != null"),
+                "mounted Warnautics firing and Aim-9 interception remain blocked until their physical execution contracts are verified");
+        int bombGateStart = controls.indexOf("public static boolean authorizedConfigureBombPayload(");
+        int bombGateEnd = controls.indexOf("/** Preserve the native password-protected disarm route", bombGateStart);
+        String bombGate = bombGateStart < 0 || bombGateEnd < 0 ? "" : controls.substring(bombGateStart, bombGateEnd);
+        check(bombGate.contains("sableSubLevelAt") && bombGate.contains("nativeDropBombBlockId") &&
+                        !bombGate.contains("MountedBlockReference.currentForLoadedComponent"),
+                "DropBomb keeps its legacy unowned settings path outside Sable; no mounted ownership is inferred");
         for (String id : new String[]{"cbc_more_content:small_bomb", "cbc_more_content:sea_bomb",
                 "cbc_more_content:large_sea_bomb", "cbc_more_content:medium_bomb",
                 "cbc_more_content:large_bomb", "cbc_more_content:moab"})
