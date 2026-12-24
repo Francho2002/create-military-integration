@@ -242,6 +242,19 @@ public final class AirWarNativeControls {
         return isAirWarComponent(component) && ensureComponentIdentity(component, placer) != null;
     }
 
+    /** A newly observed placement must not inherit the previous component's administrative identity. */
+    public static void revokePlacedIdentity(BlockEntity component) {
+        if (!isAirWarComponent(component)) return;
+        revokeComponentIdentity(component.getPersistentData());
+        component.setChanged();
+    }
+
+    static void revokeComponentIdentity(CompoundTag data) {
+        if (data == null) return;
+        data.remove(COMPONENT_ID);
+        data.remove(COMPONENT_DIMENSION);
+    }
+
     /** Correlates the event emitted after useOn has returned with its provisional, non-authorizing candidate. */
     public static PlacementConfirmation observePlacementEvent(
             net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent event) {

@@ -19,6 +19,7 @@ public final class MountedComponentIdentity {
     public static final String ID_KEY = "cmiMountedIdentityId";
     public static final String DIMENSION_KEY = "cmiMountedIdentityDimension";
     public static final String FAMILY_KEY = "cmiMountedIdentityFamily";
+    public static final String REVOKED_KEY = "cmiMountedIdentityRevoked";
     public static final int VERSION = 1;
 
     public record Identity(UUID id, ResourceLocation dimension, ResourceLocation family) {
@@ -37,7 +38,7 @@ public final class MountedComponentIdentity {
     /** Reads only a complete v1 identity matching the current component's actual dimension and family. */
     public static Optional<Identity> read(CompoundTag data, ResourceLocation currentDimension,
                                           ResourceLocation currentFamily) {
-        if (data == null || currentDimension == null || currentFamily == null) return Optional.empty();
+        if (data == null || revoked(data) || currentDimension == null || currentFamily == null) return Optional.empty();
         boolean any = data.contains(VERSION_KEY) || data.contains(ID_KEY) || data.contains(DIMENSION_KEY) ||
                 data.contains(FAMILY_KEY);
         if (!any || !data.contains(VERSION_KEY, Tag.TAG_INT) || data.getInt(VERSION_KEY) != VERSION ||
@@ -67,7 +68,7 @@ public final class MountedComponentIdentity {
                                                     ServerPlayer placer, BlockPos position,
                                                     Block expectedBlock, boolean committed) {
         ServerLevel serverLevel = placer == null ? null : placer.serverLevel();
-        if (component == null || eventLevel == null || serverLevel == null || position == null || expectedBlock == null ||
+        if (!supports(component) || eventLevel != serverLevel || serverLevel == null || position == null || expectedBlock == null ||
                 eventLevel.isClientSide() || serverLevel.getServer() == null || !serverLevel.getServer().isSameThread()) return false;
         boolean authenticated = placer.isAlive() && !placer.isSpectator() &&
                 component.getLevel() != null && placer.serverLevel().dimension().location().equals(component.getLevel().dimension().location()) &&
@@ -75,6 +76,20 @@ public final class MountedComponentIdentity {
         boolean exact = committed && eventLevel.hasChunkAt(position) && eventLevel.getBlockEntity(position) == component &&
                 !component.isRemoved() && component.getLevel() != null &&
                 eventLevel.getBlockState(position).getBlock() == expectedBlock;
+        if (!exact || !authenticated) return false;
+        // Copied land NBT must not turn a foreign or malformed owner into a fresh identity.
+        // Sable ownership is resolved separately by Cleanup.
+        if (component.getLevel() != serverLevel) return false;
+        try {
+            if (CombatServices.sableSubLevelAt(serverLevel, position) == null) {
+                if (!MountedBlockReference.isPhysicalWorldPosition(serverLevel, position)) return false;
+                var ownership = LandComponentOwnership.resolveForPlacement(component);
+                if (ownership.conflict() || ownership.confirmed() &&
+                        !placer.getUUID().equals(ownership.actor().owner())) return false;
+            }
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
         ResourceLocation family = family(component);
         ResourceLocation dimension = component.getLevel() == null ? null : component.getLevel().dimension().location();
         PlacementFacts facts = new PlacementFacts(serverLevel.getServer().isSameThread(), authenticated, committed,
@@ -102,6 +117,7 @@ public final class MountedComponentIdentity {
         data.remove(ID_KEY);
         data.remove(DIMENSION_KEY);
         data.remove(FAMILY_KEY);
+        data.putBoolean(REVOKED_KEY, true);
         return hadIdentity;
     }
 
@@ -115,11 +131,17 @@ public final class MountedComponentIdentity {
         data.remove(ID_KEY);
         data.remove(DIMENSION_KEY);
         data.remove(FAMILY_KEY);
+        data.remove(REVOKED_KEY);
         data.putInt(VERSION_KEY, VERSION);
         data.putUUID(ID_KEY, freshId);
         data.putString(DIMENSION_KEY, dimension.toString());
         data.putString(FAMILY_KEY, family.toString());
         return true;
+    }
+
+    /** An observed replacement cannot use copied owner data while its identity is revoked. */
+    public static boolean revoked(CompoundTag data) {
+        return data != null && data.contains(REVOKED_KEY);
     }
 
     public static boolean matches(BlockEntity component, Identity expected) {

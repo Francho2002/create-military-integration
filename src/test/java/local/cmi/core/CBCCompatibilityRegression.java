@@ -125,7 +125,9 @@ public final class CBCCompatibilityRegression {
 
     private static void radarAssociationPersistence() {
         var dimension = net.minecraft.resources.ResourceLocation.parse("minecraft:overworld");
-        var consumer = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(10, 64, 10));
+        var consumer = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(10, 64, 10),
+                new MountedComponentIdentity.Identity(UUID.fromString("ab02258b-568b-4b27-bdc9-48b3b528ec52"), dimension,
+                        net.minecraft.resources.ResourceLocation.parse("wariumce:radar_spear_hardpoint")), OWNER);
         var controllerIdentity = new MountedComponentIdentity.Identity(CONTROLLER, dimension,
                 net.minecraft.resources.ResourceLocation.parse("create_radar:network_filterer"));
         var radarIdentity = new MountedComponentIdentity.Identity(RADAR, dimension,
@@ -170,11 +172,26 @@ public final class CBCCompatibilityRegression {
                                 new net.minecraft.core.BlockPos(5, 64, 1), Set.of(new net.minecraft.core.BlockPos(5, 64, 1),
                                         new net.minecraft.core.BlockPos(6, 64, 1))),
                 "native membership accepts exactly the bound radar and rejects empty or multi-radar networks");
-        var landController = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(20, 64, 20));
-        var landRadar = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(24, 64, 20));
+        var landController = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(20, 64, 20), controllerIdentity, OWNER);
+        var landRadar = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(24, 64, 20), radarIdentity, OWNER);
         check(NativeRadarNetworkBinding.associationTag(consumer, landController, landRadar, OWNER,
                         consumerInstance, CONTROLLER, RADAR) != null,
                 "the new three-reference contract retains the existing terrestrial controller/radar path");
+        var unbound = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(20, 64, 20));
+        var replacement = MountedBlockReference.world(dimension, landController.position(),
+                new MountedComponentIdentity.Identity(UUID.randomUUID(), dimension, controllerIdentity.family()), OWNER);
+        check(NativeRadarNetworkBinding.associationTag(consumer, unbound, landRadar, OWNER,
+                        consumerInstance, CONTROLLER, RADAR) == null &&
+                        NativeRadarNetworkBinding.associationTag(consumer, landController, landRadar, OTHER,
+                                consumerInstance, CONTROLLER, RADAR) == null,
+                "unbound or conflicting land endpoints cannot establish persistent associations");
+        CompoundTag landAssociation = NativeRadarNetworkBinding.associationTag(consumer, landController, landRadar, OWNER,
+                consumerInstance, CONTROLLER, RADAR);
+        CompoundTag landData = new CompoundTag();
+        landData.put(NativeRadarNetworkBinding.ASSOCIATION, landAssociation);
+        check(!NativeRadarNetworkBinding.associationIdentityMatches(landData, consumer, replacement, landRadar,
+                        OWNER, OWNER, OWNER, OWNER, consumerInstance, CONTROLLER, RADAR),
+                "same-position replacement invalidates a stored land association");
     }
 
     private static void componentIdentity() {

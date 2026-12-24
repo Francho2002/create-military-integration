@@ -58,7 +58,12 @@ public final class NativeConfigurationService {
                 current.getBlockPos().equals(resolved.storedPosition());
         boolean sameInstance = componentAvailable && current == expectedInstance;
         boolean expectedType = componentAvailable && current.getClass() == expectedInstance.getClass();
-        if (reference.space() == MountedBlockReference.Space.SABLE && sameInstance &&
+        if (reference.space() == MountedBlockReference.Space.WORLD && sameInstance &&
+                !reference.hasBoundComponentIdentity() && NativeComponentOwnershipPolicy.supportsPlacementCapture(current)) {
+            reference = MountedBlockReference.currentForLoadedComponent(context, current).orElse(null);
+            if (reference == null || !reference.hasBoundComponentIdentity()) return denied(Denial.IDENTITY_UNAVAILABLE);
+        }
+        if (reference.hasBoundComponentIdentity() && sameInstance &&
                 !reference.matchesCurrentComponent(current)) return denied(Denial.COMPONENT_REPLACED);
         Vec3 center = resolved == null ? null : resolved.worldCenter();
         boolean inReach = authenticated && center != null && finite(center) &&
@@ -147,7 +152,7 @@ public final class NativeConfigurationService {
                 level.getBlockState(pos).is(expectedBlock);
         boolean land = false;
         if (loaded) {
-            try { land = CombatServices.sableSubLevelAt(level, pos) == null; }
+            try { land = MountedBlockReference.isPhysicalWorldPosition(level, pos) && CombatServices.sableSubLevelAt(level, pos) == null; }
             catch (RuntimeException | LinkageError unavailable) { land = false; }
         }
 

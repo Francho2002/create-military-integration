@@ -76,10 +76,19 @@ public final class MountedBlockReferenceRegression {
                 "a placement attempt revokes copied identity before final confirmation");
         check("preserved".equals(copiedIdentityData.getString("unrelated")),
                 "replacement invalidation preserves unrelated persistent fields");
+        copiedIdentityData.putUUID("cmiOwner", ownerId);
+        check(MountedComponentIdentity.revoked(copiedIdentityData) &&
+                        !LandComponentOwnership.resolveWorld(true, false, null, "", copiedIdentityData).confirmed(),
+                "an unconfirmed copied placement cannot use retained land ownership");
         check(MountedComponentIdentity.capture(copiedIdentityData, replacementId, dimension, family, validPlacement),
                 "a newly accepted placement rotates copied identity metadata");
         check(MountedComponentIdentity.read(copiedIdentityData, dimension, family).orElseThrow().id().equals(replacementId),
                 "placement replacement invalidates the prior component id");
+        check(!MountedComponentIdentity.revoked(copiedIdentityData), "a committed fresh identity clears provisional revocation");
+        CompoundTag malformedRevocation = identityData.copy();
+        malformedRevocation.putBoolean(MountedComponentIdentity.REVOKED_KEY, false);
+        check(MountedComponentIdentity.read(malformedRevocation, dimension, family).isEmpty(),
+                "a present revocation marker cannot be overridden by a false or malformed value");
 
         CompoundTag rejectedPlacementData = identityData.copy();
         check(!MountedComponentIdentity.capture(rejectedPlacementData, replacementId, dimension, family,
@@ -114,7 +123,21 @@ public final class MountedBlockReferenceRegression {
         check(MountedBlockReference.load(partialReference).isEmpty(), "partial reference binding rejected");
         CompoundTag worldWithIdentity = world.save();
         worldWithIdentity.putUUID("componentIdentity", componentId);
-        check(MountedBlockReference.load(worldWithIdentity).isEmpty(), "WORLD reference cannot carry mounted identity");
+        check(MountedBlockReference.load(worldWithIdentity).isEmpty(), "partial WORLD reference identity is rejected");
+        MountedBlockReference boundWorld = MountedBlockReference.world(dimension, worldPos, identity, ownerId);
+        check(boundWorld.hasBoundComponentIdentity() && !boundWorld.hasBoundSableIdentity() &&
+                        boundWorld.equals(MountedBlockReference.load(boundWorld.save()).orElseThrow()) &&
+                        boundWorld.boundOwnerMatches(ownerId) && !boundWorld.boundOwnerMatches(UUID.randomUUID()),
+                "land references persist component and owner identity without a Sable UUID");
+        MountedBlockReference replacedWorld = MountedBlockReference.world(dimension, worldPos,
+                new MountedComponentIdentity.Identity(replacementId, dimension, family), ownerId);
+        check(!boundWorld.equals(replacedWorld), "same-coordinate land replacement revokes the prior reference");
+        CompoundTag copiedWorldData = identityData.copy();
+        check(MountedComponentIdentity.invalidate(copiedWorldData) &&
+                        MountedComponentIdentity.read(copiedWorldData, dimension, family).isEmpty() &&
+                        MountedComponentIdentity.capture(copiedWorldData, replacementId, dimension, family, validPlacement) &&
+                        !MountedComponentIdentity.read(copiedWorldData, dimension, family).orElseThrow().equals(identity),
+                "accepted placement rotates copied land identity and revokes old associations");
 
         check(MountedComponentIdentity.familyForType(com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity.class,
                         ResourceLocation.parse("wariumce:loaded_hardpoint" )).equals(family) &&

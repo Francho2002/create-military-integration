@@ -136,6 +136,11 @@ public final class NativeConfigurationRegression {
         malformedOwner.putString("cmiOwner", "not-a-uuid");
         check(LandComponentOwnership.resolveWorld(true, false, null, "", malformedOwner).conflict(),
                 "malformed current component ownership is rejected instead of inferred from coordinates");
+        CompoundTag zeroOwner = new CompoundTag();
+        zeroOwner.putUUID("cmiOwner", new UUID(0L, 0L));
+        check(LandComponentOwnership.resolveWorld(true, false, null, "", zeroOwner).conflict() &&
+                        !LandComponentOwnership.resolveWorld(true, true, new UUID(0L, 0L), "", new CompoundTag()).confirmed(),
+                "empty UUIDs cannot establish a land owner");
         check(NativeConfigurationService.currentAuthorizationMatches(true, OWNER, OWNER, OWNER, OWNER, true) &&
                         !NativeConfigurationService.currentAuthorizationMatches(true, OWNER, OWNER, OWNER, OTHER, true) &&
                         !NativeConfigurationService.currentAuthorizationMatches(true, OWNER, OWNER, OWNER, OWNER, false) &&
@@ -234,12 +239,14 @@ public final class NativeConfigurationRegression {
                 deferredCheckAt);
         check(observedEventAt >= 0 && deferredCheckAt > observedEventAt && cancellationCheckAt > deferredCheckAt &&
                         identityCaptureAt > cancellationCheckAt && genericCaptureAt > deferredCheckAt && placementIntegration.contains(
-                        "AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed);") &&
-                        placementIntegration.contains("elseif(committed&&eventLevelinstanceofServerLevellevel&&!AirWarNativeControls.isDataLinkController(expectedInstance)&&"),
+                        "AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,identityCaptured);") &&
+                        placementIntegration.contains("booleanidentityCaptured=committed&&MountedComponentIdentity.captureCommittedPlacement(") &&
+                        placementIntegration.contains("elseif(identityCaptured&&eventLevelinstanceofServerLevellevel&&!AirWarNativeControls.isDataLinkController(expectedInstance)&&") &&
+                        placementIntegration.indexOf("MountedComponentIdentity.invalidateForPlacementAttempt(placed,placementLevel)", observedEventAt) > observedEventAt,
                 "placement event is observed after useOn and ownership confirmation is deferred until cancellation can be rechecked");
         check(!integration.contains("Commands.literal(\"claim\")") && airWarControls.replaceAll("\\s+", "").contains(
                         "NativeConfigurationService.capturePlacedLandComponent(level,player,candidate.targetPosition(),candidate.expectedBlock(),candidate.controller(),true)") &&
-                        placementIntegration.contains("AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed);"),
+                        placementIntegration.contains("AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,identityCaptured);"),
                 "claim command is retired and authenticated placement capture waits for Air War confirmation");
 
         System.out.println("Native configuration regression passed: " + assertions + " deterministic assertions");

@@ -31,6 +31,14 @@ public final class AirWarNativeIntegrationRegression {
     }
 
     private static void placementAndIdentity() {
+        var copied = new net.minecraft.nbt.CompoundTag();
+        copied.putUUID("cmiAirWarComponentId", ENGINE);
+        copied.putString("cmiAirWarDimension", OVERWORLD.toString());
+        copied.putString("unrelated", "preserved");
+        AirWarNativeControls.revokeComponentIdentity(copied);
+        check(!copied.contains("cmiAirWarComponentId") && !copied.contains("cmiAirWarDimension") &&
+                        "preserved".equals(copied.getString("unrelated")),
+                "observed placement clears copied administrative identity without modifying unrelated data");
         check(NativeComponentOwnershipPolicy.supportsPlacementCaptureId("create_the_air_wars:anti_aircraft_launcher") &&
                         NativeComponentOwnershipPolicy.supportsPlacementCaptureId("create_the_air_wars:rocket_data_link") &&
                         NativeComponentOwnershipPolicy.supportsPlacementCaptureId("create_the_air_wars:rocket_engine"),
@@ -282,7 +290,7 @@ public final class AirWarNativeIntegrationRegression {
                         controls.contains("PENDING_PLACEMENTS.stage") &&
                         controls.contains("PENDING_PLACEMENTS.complete") &&
                         controls.contains("for (PlacementCandidate candidate : PENDING_PLACEMENTS.clear())") &&
-                        integration.contains("AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,committed)") &&
+                        integration.contains("AirWarNativeControls.confirmPlacement(confirmation,event,expectedInstance,identityCaptured)") &&
                         integration.contains("!AirWarNativeControls.isDataLinkController(expectedInstance)") &&
                         itemMixin.contains("AirWarNativeControls.finishToolUseOn(token, result)"),
                 "production keeps provisional placement non-authorizing and commits only after useOn, the later event, and deferred validation");

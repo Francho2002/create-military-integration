@@ -187,9 +187,8 @@ public final class NativeRadarNetworkBinding {
         if (consumer == null || controller == null || radar == null || owner == null || consumerInstance == null ||
                 controllerInstance == null || radarEmitter == null || !consumer.dimension().equals(controller.dimension()) ||
                 !consumer.dimension().equals(radar.dimension()) ||
-                (consumer.space() == MountedBlockReference.Space.SABLE && !consumer.hasBoundSableIdentity()) ||
-                (controller.space() == MountedBlockReference.Space.SABLE && !controller.hasBoundSableIdentity()) ||
-                (radar.space() == MountedBlockReference.Space.SABLE && !radar.hasBoundSableIdentity())) return null;
+                !consumer.hasBoundComponentIdentity() || !controller.hasBoundComponentIdentity() || !radar.hasBoundComponentIdentity() ||
+                !consumer.boundOwnerMatches(owner) || !controller.boundOwnerMatches(owner) || !radar.boundOwnerMatches(owner)) return null;
         CompoundTag tag = new CompoundTag();
         tag.putInt("version", ASSOCIATION_VERSION);
         tag.put("consumer", consumer.save());
@@ -212,10 +211,10 @@ public final class NativeRadarNetworkBinding {
         var consumer = MountedBlockReference.load(tag.getCompound("consumer")).orElse(null);
         var controller = MountedBlockReference.load(tag.getCompound("controller")).orElse(null);
         var radar = MountedBlockReference.load(tag.getCompound("radar")).orElse(null);
-        if (consumer == null || controller == null || radar == null ||
-                (consumer.space() == MountedBlockReference.Space.SABLE && !consumer.hasBoundSableIdentity()) ||
-                (controller.space() == MountedBlockReference.Space.SABLE && !controller.hasBoundSableIdentity()) ||
-                (radar.space() == MountedBlockReference.Space.SABLE && !radar.hasBoundSableIdentity())) return Optional.empty();
+        if (consumer == null || controller == null || radar == null || !consumer.hasBoundComponentIdentity() ||
+                !controller.hasBoundComponentIdentity() || !radar.hasBoundComponentIdentity() ||
+                !consumer.boundOwnerMatches(tag.getUUID("owner")) || !controller.boundOwnerMatches(tag.getUUID("owner")) ||
+                !radar.boundOwnerMatches(tag.getUUID("owner"))) return Optional.empty();
         return Optional.of(new SavedAssociation(consumer, controller, radar, tag.getUUID("owner"),
                 tag.getUUID("consumerInstance"), tag.getUUID("controllerInstance"), tag.getUUID("radarEmitter")));
     }
