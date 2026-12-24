@@ -30,12 +30,18 @@ En el bytecode nativo, `pvp_mode` interviene en la excepción de incursiones de 
 
 El servidor envía nombres, centros y bordes reales de los chunks del índice nativo a jugadores con `MAP_BORDER`. El cliente dibuja los bordes sobre las teselas de FTB Chunks y muestra los nombres en los marcadores. Se respetan dimensiones y coordenadas negativas. No se crean claims, tickets ni consumo de cuota. La respuesta limita marcadores y bordes, omite datos no verificables y señala una instantánea incompleta si se supera el límite o falla la resolución. La API masiva nativa copia su índice antes de que CMI pueda comprobar su tamaño. La visualización y el orden de dibujo requieren QA de cliente.
 
+El protocolo de payloads compartido se incrementó de `3` a `4` para que clientes y servidores negocien el formato territorial actualizado. La regresión territorial comprueba el número de protocolo y el round-trip de la respuesta con bordes.
+
 ## Reacreditación
 
 La interacción original con la mano principal vacía y el jugador agachado solicita una comprobación en el servidor. Para construcciones de colonia se exige que la construcción cargada coincida con el registro nativo y con su propietario y permiso administrativo actual. El identificador administrativo versionado conserva dimensión y posición, y se invalida al observar una nueva colocación confirmada. No concede propiedad ni permisos operativos.
 
 La reacreditación de otros componentes CMI queda pendiente hasta disponer de evidencia de propiedad independiente para cada clase. Los componentes que solo contienen `cmiOwner` o NBT histórico permanecen sin reacreditar. El marcador administrativo no sustituye las referencias operativas existentes. Una copia externa de NBT en la misma posición sin evento de colocación no puede distinguirse siempre de una restauración legítima. Las actuaciones montadas bloqueadas siguen bloqueadas.
 
+Esta corrección no cambia la autorización PvP, la atribución de daño indirecto ni las comprobaciones de acciones a distancia. Las protecciones nativas de MineColonies permanecen habilitadas. Esas rutas no se consideran sustituidas ni aprobadas por el cambio de protocolo. No se añadieron métodos de reacreditación para componentes sin una fuente de propiedad independiente.
+
 ## Validación
 
 Compilación Java 21 y regresiones focalizadas de colonias, territorios FTB, configuración y referencias montadas en modo offline. Las pruebas cubren colocaciones fuera y dentro de colonias, límites, fronteras, permisos y serialización. Son comprobaciones deterministas y de bytecode. No se ejecutó Minecraft. Quedan para QA el orden real de eventos, las interacciones, el mapa, la persistencia tras reiniciar, la sincronización de PvP y los escenarios de incursión y Sable.
+
+Para esta corrección acotada se ejecutaron `compileJava` y `mineColoniesTerritoryRegression` con Java 21 y dependencias offline. La regresión pasó con 63 aserciones más las pruebas de reacreditación. `git diff --check` también pasó. No se repitieron suites generales ni se inició Minecraft.

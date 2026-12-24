@@ -17,6 +17,7 @@ import local.cmi.core.ColonyReaccreditationRegression;
 import local.cmi.core.Relation;
 import local.cmi.diplomacy.network.ColonyMapPayloads;
 import local.cmi.diplomacy.network.ColonyMapService;
+import local.cmi.diplomacy.network.FtbDiplomacyNetwork;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -175,6 +176,7 @@ public final class MineColoniesTerritoryRegression {
     }
 
     private static void mapPayload() {
+        check("4".equals(FtbDiplomacyNetwork.PROTOCOL_VERSION));
         var marker = new ColonyMapPayloads.Marker(7, "North", new BlockPos(-30, 64, 100));
         var response = new ColonyMapPayloads.Response(ResourceLocation.parse("minecraft:overworld"), List.of(marker),
                 List.of(new ColonyMapPayloads.Boundary(7, -3, 6, ColonyMapPayloads.NORTH | ColonyMapPayloads.WEST)), true);

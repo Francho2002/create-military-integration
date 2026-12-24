@@ -7,10 +7,13 @@ import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 /** Common registration of both payload directions without a link to client or GUI classes. */
 public final class FtbDiplomacyNetwork {
+    /** Bump when a payload schema changes so incompatible peers fail negotiation. */
+    public static final String PROTOCOL_VERSION = "4";
+
     private FtbDiplomacyNetwork() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("3");
+        PayloadRegistrar registrar = event.registrar(PROTOCOL_VERSION);
         registrar.playToServer(ColonyMapPayloads.Request.TYPE, ColonyMapPayloads.Request.CODEC, (payload, context) ->
                 context.enqueueWork(() -> {
                     if (context.player() instanceof ServerPlayer player) {
