@@ -68,6 +68,7 @@
     "warn.WarnauticsC4ProtectionMixin",
     "warn.WarnauticsPayloadAuthorizationMixin",
     "warn.WarnauticsLaunchpadAuthorizationMixin",
+    "warn.WarnauticsRocketPodAuthorizationMixin",
     "warn.WarnauticsAim9TargetAuthorizationMixin",
     "warium.RadarToolkitAuthorizationMixin",
     "warium.RadarControlNodeBlockAuthorizationMixin",

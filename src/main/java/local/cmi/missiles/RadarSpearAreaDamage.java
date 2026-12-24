@@ -91,7 +91,8 @@ public final class RadarSpearAreaDamage {
         RadarSpearDiagnostics.firstHit(missile, first);
         Vec3 worldCenter=first==null?null:first.worldHit();
         if (!RadarSpearStructural.queryMatches(first,tick,pose,ship.logicalPose())
-                || !RadarSpearStructural.confirmed(first,target,hit,pose.transformPosition(hit.getLocation()))) {
+                || !RadarSpearStructural.confirmed(first,target,hit,
+                local.cmi.core.MountedBlockReference.worldPointFromStoredPlotPosition(pose, hit.getLocation()))) {
             RadarSpearDiagnostics.event(missile, "impact_rejected", "profile=explosive_sable stage=native_callback_mismatch callbackBlock="
                     + hit.getBlockPos() + " callbackFace=" + hit.getDirection() + " callbackLocal=" + RadarSpearDiagnostics.vec(hit.getLocation()));
             return false;
@@ -274,7 +275,8 @@ public final class RadarSpearAreaDamage {
                 || !RadarSpearStructural.samePose(pose,ship.logicalPose())) return false;
         var again=SableFirstHit.evaluate(level,actor,target,from,to,missile);
         return RadarSpearStructural.queryMatches(again,tick,pose,ship.logicalPose())
-                && RadarSpearStructural.confirmed(again,target,hit,pose.transformPosition(hit.getLocation()))
+                && RadarSpearStructural.confirmed(again,target,hit,
+                local.cmi.core.MountedBlockReference.worldPointFromStoredPlotPosition(pose, hit.getLocation()))
                 && again.plotPos().equals(original.plotPos()) && again.face()==original.face()
                 && again.state()!=null && again.state().equals(original.state())
                 && SableFirstHit.corridorClear(level,actor,from,again,missile)

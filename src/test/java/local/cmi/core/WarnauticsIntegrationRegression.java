@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 import local.cmi.diplomacy.WarnauticsEffectProtection;
 
 /** Focused deterministic contract regression; it does not start Minecraft or claim runtime validation. */
@@ -19,6 +20,7 @@ public final class WarnauticsIntegrationRegression {
         ownershipAndNativeConfigurationBoundary();
         projectileRecognitionAndNeutralizationSeparation();
         targetAuthorizationBoundary();
+        mountedAircraftLaunchBoundary();
         entityAndBlockEffectBoundary();
         nativeBombEffectFlows();
         System.out.println("Warnautics integration regression passed: " + assertions + " assertions");
@@ -69,9 +71,27 @@ public final class WarnauticsIntegrationRegression {
                         !radarGate.contains("sableSubLevelAt"),
                 "only exact audited radar settings components can use the shared mounted authorization path");
         check(controls.contains("public static boolean allowMissileLaunch") &&
-                        controls.contains("CombatServices.sableSubLevelAt(level, launchpadPosition) != null") &&
+                        controls.contains("missileLaunchFrameCurrent(level, launchpadPosition)") &&
                         controls.contains("CombatServices.sableSubLevelAt(level, interceptorPosition) != null"),
-                "mounted Warnautics firing and Aim-9 interception remain blocked until their physical execution contracts are verified");
+                "Aim-9 remains closed while Sable launchpad firing is limited to the verified native physical frame");
+        check(controls.contains("SableDropCompat") &&
+                        controls.contains("worldPointFromStoredPlotPosition") &&
+                        controls.contains("worldDirectionFromStoredPlotDirection") &&
+                        controls.contains("recordMountedRocketPodProjectile"),
+                "mounted Warnautics adapters reuse native Sable launch kinematics and shared coordinate contracts");
+        String rocketMixin;
+        try { rocketMixin = Files.readString(Path.of("src/main/java/local/cmi/mixin/warn/WarnauticsRocketPodAuthorizationMixin.java")); }
+        catch (java.io.IOException failure) { throw new AssertionError("cannot inspect production Rocket Pod mixin", failure); }
+        check(rocketMixin.contains("launchRocket(Lnet/minecraft/server/level/ServerLevel;") &&
+                        rocketMixin.contains("ServerLevel;addFreshEntity(Lnet/minecraft/world/entity/Entity;)Z") &&
+                        rocketMixin.contains("withRocketPodLaunch") && rocketMixin.contains("recordMountedRocketPodProjectile"),
+                "Rocket Pod production wrapper gates the native launch and records only a successfully added projectile");
+        check(rocketMixin.contains("private static boolean cmi$authorizeMountedRocketPod(ServerLevel level, BlockPos position, BlockState state,") &&
+                        rocketMixin.contains("Operation<Boolean> original)") &&
+                        rocketMixin.contains("original.call(level, position, state)") &&
+                        rocketMixin.contains("private static boolean cmi$recordConfirmedMountedLaunch(ServerLevel level, Entity projectile,") &&
+                        rocketMixin.contains("original.call(level, projectile)"),
+                "Rocket Pod WrapMethod and WrapOperation handlers match the static target and addFreshEntity arguments");
         int bombGateStart = controls.indexOf("public static boolean authorizedConfigureBombPayload(");
         int bombGateEnd = controls.indexOf("/** Preserve the native password-protected disarm route", bombGateStart);
         String bombGate = bombGateStart < 0 || bombGateEnd < 0 ? "" : controls.substring(bombGateStart, bombGateEnd);
@@ -128,6 +148,31 @@ public final class WarnauticsIntegrationRegression {
                 false, false, true, true, false), "projectile targeting requires existing neutralization permission");
         check(WarnauticsNativeControlsPolicy.targetActionAllowed(true, true, true,
                 false, false, true, false, true), "projectile gate uses only the existing neutralization decision");
+    }
+
+    private static void mountedAircraftLaunchBoundary() {
+        check(WarnauticsNativeControlsPolicy.mountedRocketPodLaunchAllowed(true, true, true),
+                "a current owned Rocket Pod with a verified Sable frame may use the native launch path");
+        check(!WarnauticsNativeControlsPolicy.mountedRocketPodLaunchAllowed(false, true, true) &&
+                        !WarnauticsNativeControlsPolicy.mountedRocketPodLaunchAllowed(true, false, true) &&
+                        !WarnauticsNativeControlsPolicy.mountedRocketPodLaunchAllowed(true, true, false),
+                "unknown component, owner, or physical frame cannot authorize a mounted rocket launch");
+        check(WarnauticsNativeControlsPolicy.mountedCruiseLaunchAllowed(true, true, true, true, true),
+                "mounted cruise launch requires the native radar route, current owner, authorized target and frame");
+        check(!WarnauticsNativeControlsPolicy.mountedCruiseLaunchAllowed(true, false, true, true, true) &&
+                        !WarnauticsNativeControlsPolicy.mountedCruiseLaunchAllowed(true, true, false, true, true) &&
+                        !WarnauticsNativeControlsPolicy.mountedCruiseLaunchAllowed(true, true, true, false, true) &&
+                        !WarnauticsNativeControlsPolicy.mountedCruiseLaunchAllowed(true, true, true, true, false),
+                "mounted coordinate mode, stale owner, unauthorized target, or invalid frame remains blocked");
+        Vec3 muzzle = new Vec3(10.5, 64.5, -3.5);
+        check(WarnauticsNativeControlsPolicy.launchFramePositionMatches(muzzle.add(0.006, -0.006, 0.006),
+                        muzzle, 0.006000001) &&
+                        !WarnauticsNativeControlsPolicy.launchFramePositionMatches(muzzle.add(0.0061, 0.0, 0.0),
+                                muzzle, 0.006000001),
+                "physical Rocket Pod frame accepts only the native +/-0.006 muzzle scatter");
+        check(!CombatServices.neutralizableClassification("cbc_more_content:cruise_missile", Entity.class, true) &&
+                        !CombatServices.neutralizableClassification("cbc_more_content:hydra_70", Entity.class, true),
+                "mounted Warnautics integration does not expand Aim-9 or CIWS neutralization policy");
     }
 
     private static void entityAndBlockEffectBoundary() {

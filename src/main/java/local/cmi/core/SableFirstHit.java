@@ -104,7 +104,7 @@ public final class SableFirstHit {
                         for (var box : shape.toAabbs()) if (box.move(pos).contains(a)) return simple(Kind.UNKNOWN);
                         var hit=shape.clip(a,b,pos);
                         if (hit==null) continue;
-                        Vec3 point=pose.transformPosition(hit.getLocation());
+                        Vec3 point=MountedBlockReference.worldPointFromStoredPlotPosition(pose, hit.getLocation());
                         if (!worldFinite(point)) return simple(Kind.UNKNOWN);
                         double distance=from.distanceToSqr(point);
                         if (sameDistance(distance, best) && (result.shipId()==null || !result.shipId().equals(ship.getUniqueId()) || !pos.equals(result.plotPos()))) return simple(Kind.UNKNOWN);

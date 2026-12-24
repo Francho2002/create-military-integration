@@ -1,6 +1,7 @@
 package local.cmi.core;
 
 import java.util.Set;
+import net.minecraft.world.phys.Vec3;
 
 /** Exact 1.2.1 registry vocabulary and fail-closed gates for optional Warnautics adapters. */
 public final class WarnauticsNativeControlsPolicy {
@@ -45,6 +46,32 @@ public final class WarnauticsNativeControlsPolicy {
             boolean projectile, boolean combatAllowed, boolean neutralizationAllowed) {
         if (!ownerConfirmed || !targetCurrent || !sameDimension || targetInSable || protectedTarget) return false;
         return projectile ? neutralizationAllowed : combatAllowed;
+    }
+
+    /** Sable-mounted aircraft Rocket Pods retain the native launch only with a current owner and verified physical frame. */
+    public static boolean mountedRocketPodLaunchAllowed(boolean componentCurrent, boolean ownerConfirmed,
+                                                         boolean physicalFrameCurrent) {
+        return componentCurrent && ownerConfirmed && physicalFrameCurrent;
+    }
+
+    /** Mounted cruise launches require a current radar target and native physical frame; coordinates remain world-only. */
+    public static boolean mountedCruiseLaunchAllowed(boolean sableMounted, boolean radarMode,
+                                                      boolean ownerConfirmed, boolean targetAuthorized,
+                                                      boolean physicalFrameCurrent) {
+        return ownerConfirmed && targetAuthorized &&
+                (!sableMounted || radarMode && physicalFrameCurrent);
+    }
+
+    /** Accepts only the native launch-point scatter documented by the exact Rocket Pod implementation. */
+    public static boolean launchFramePositionMatches(Vec3 actual, Vec3 expected, double tolerance) {
+        return finite(actual) && finite(expected) && Double.isFinite(tolerance) && tolerance >= 0.0 &&
+                Math.abs(actual.x - expected.x) <= tolerance &&
+                Math.abs(actual.y - expected.y) <= tolerance &&
+                Math.abs(actual.z - expected.z) <= tolerance;
+    }
+
+    private static boolean finite(Vec3 point) {
+        return point != null && Double.isFinite(point.x) && Double.isFinite(point.y) && Double.isFinite(point.z);
     }
 
     /** An unattributed native effect is limited to loaded, unprotected non-player entities. */

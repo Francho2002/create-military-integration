@@ -162,6 +162,20 @@ public final class MountedBlockReferenceRegression {
         Vec3 firstWorldCenter = MountedBlockReference.worldCenterFromStoredPlotPosition(firstPose, stored);
         check(firstWorldCenter != null && firstWorldCenter.distanceToSqr(expectedWorldCenter) < 1.0e-12,
                 "logical pose transforms the stored plot block center");
+        Vec3 offsetPoint = storedCenter.add(0.25, 1.5, -0.75);
+        Vec3 expectedPoint = firstPose.transformPosition(offsetPoint);
+        Vec3 worldPoint = MountedBlockReference.worldPointFromStoredPlotPosition(firstPose, offsetPoint);
+        check(worldPoint != null && worldPoint.distanceToSqr(expectedPoint) < 1.0e-12,
+                "shared physical-point contract transforms stored coordinates through Sable's live pose");
+        Vec3 storedDirection = new Vec3(0.0, 0.0, 1.0);
+        Vec3 expectedDirection = firstPose.transformNormal(storedDirection).normalize();
+        Vec3 worldDirection = MountedBlockReference.worldDirectionFromStoredPlotDirection(firstPose, storedDirection);
+        check(worldDirection != null && worldDirection.distanceToSqr(expectedDirection) < 1.0e-12,
+                "shared direction contract reuses Sable pose orientation and returns a unit vector");
+        check(MountedBlockReference.worldPointFromStoredPlotPosition(firstPose,
+                        new Vec3(Double.NaN, 0.0, 0.0)) == null &&
+                        MountedBlockReference.worldDirectionFromStoredPlotDirection(firstPose, Vec3.ZERO) == null,
+                "non-finite points and degenerate directions fail closed");
         check(firstWorldCenter.distanceToSqr(wronglyTransformedLocal) > 1_000_000.0,
                 "large plot offset is not hidden by transforming the CMI-local reference");
         Vec3 roundTrippedPlotCenter = firstPose.transformPositionInverse(firstWorldCenter);

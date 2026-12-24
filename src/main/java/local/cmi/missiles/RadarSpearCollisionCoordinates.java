@@ -3,6 +3,7 @@ package local.cmi.missiles;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
+import local.cmi.core.MountedBlockReference;
 
 /** Convert a validated plot hit exactly once; null denotes inconsistent geometry. */
 public final class RadarSpearCollisionCoordinates {
@@ -12,8 +13,7 @@ public final class RadarSpearCollisionCoordinates {
         if (!finite(point) || block == null) return null;
         if (!plot) return point;
         if (pose == null || !withinBlock(point, block)) return null;
-        Vec3 world = pose.transformPosition(point);
-        return finite(world) ? world : null;
+        return MountedBlockReference.worldPointFromStoredPlotPosition(pose, point);
     }
 
     public static boolean withinBlock(Vec3 point, BlockPos block) {

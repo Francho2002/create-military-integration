@@ -218,8 +218,31 @@ public record MountedBlockReference(Space space, ResourceLocation dimension, UUI
     /** Transforms the center of a stored plot block through the ship's live pose; CMI-local coordinates must be translated first. */
     public static Vec3 worldCenterFromStoredPlotPosition(Pose3dc pose, BlockPos storedPlotPosition) {
         if (pose == null || storedPlotPosition == null) return null;
-        Vec3 center = pose.transformPosition(Vec3.atCenterOf(storedPlotPosition));
-        return finite(center) ? center : null;
+        return worldPointFromStoredPlotPosition(pose, Vec3.atCenterOf(storedPlotPosition));
+    }
+
+    /** Converts an already translated stored-plot point with Sable's live pose API. */
+    public static Vec3 worldPointFromStoredPlotPosition(Pose3dc pose, Vec3 storedPlotPoint) {
+        if (pose == null || !finite(storedPlotPoint)) return null;
+        try {
+            Vec3 world = pose.transformPosition(storedPlotPoint);
+            return finite(world) ? world : null;
+        } catch (RuntimeException | LinkageError unavailable) {
+            return null;
+        }
+    }
+
+    /** Converts a stored-plot direction with Sable's live pose API; directions are normalized for consumers. */
+    public static Vec3 worldDirectionFromStoredPlotDirection(Pose3dc pose, Vec3 storedPlotDirection) {
+        if (pose == null || !finite(storedPlotDirection) || storedPlotDirection.lengthSqr() < 1.0e-12) return null;
+        try {
+            Vec3 world = pose.transformNormal(storedPlotDirection);
+            if (!finite(world) || world.lengthSqr() < 1.0e-12) return null;
+            Vec3 normalized = world.normalize();
+            return finite(normalized) ? normalized : null;
+        } catch (RuntimeException | LinkageError unavailable) {
+            return null;
+        }
     }
 
     /** Converts X/Z plot-local coordinates through Sable's pinned chunk translation API. */

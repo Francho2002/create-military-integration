@@ -37,7 +37,10 @@ if ($LASTEXITCODE -ne 0) { throw 'jar tf failed for the pinned Warnautics artifa
 foreach ($entry in @(
     'com/cbc_more_content/network/ModNetworking.class',
     'com/cbc_more_content/block/MissileLaunchpadBlock.class',
+    'com/cbc_more_content/block/RocketPodBlock.class',
     'com/cbc_more_content/block/Aim9BlockEntity.class',
+    'com/cbc_more_content/compat/SableDropCompat.class',
+    'com/cbc_more_content/compat/SableDropCompat$LaunchFrame.class',
     'com/cbc_more_content/effects/WarnauticsExplosion.class',
     'com/cbc_more_content/effects/BlastScorch$Change.class',
     'com/cbc_more_content/effects/MineExplosionHandler.class',
@@ -70,6 +73,14 @@ Assert-Contains $launchpad 'launch(net.minecraft.server.level.ServerLevel, net.m
 Assert-Contains $launchpad 'descriptor: (Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)Lcom/cbc_more_content/block/MissileLaunchpadBlock$Result;' 'launch handler descriptor'
 Assert-Contains $launchpad 'CruiseMissileProjectile.setController:(Lnet/minecraft/core/BlockPos;)V' 'radar launch attribution callsite'
 Assert-Contains $launchpad 'RadarCompat.selectedContact:' 'native selected contact read'
+Assert-Contains $launchpad 'SableDropCompat.resolveLaunch:' 'native launch frame and Sable transform callsite'
+Assert-Contains $launchpad 'ServerLevel.addFreshEntity:(Lnet/minecraft/world/entity/Entity;)Z' 'native cruise missile spawn callsite'
+
+$rocketPod = Get-JavapText 'com.cbc_more_content.block.RocketPodBlock'
+Assert-Contains $rocketPod 'launchRocket(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos,' 'aircraft Rocket Pod launch entry'
+Assert-Contains $rocketPod 'descriptor: (Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)Z' 'Rocket Pod launch handler descriptor'
+Assert-Contains $rocketPod 'SableDropCompat.resolveLaunch:' 'native Rocket Pod launch frame and Sable transform callsite'
+Assert-Contains $rocketPod 'ServerLevel.addFreshEntity:(Lnet/minecraft/world/entity/Entity;)Z' 'native Rocket Pod projectile spawn callsite'
 
 $aim9 = Get-JavapText 'com.cbc_more_content.block.Aim9BlockEntity'
 Assert-Contains $aim9 'lambda$serverTick$3(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos,' 'Aim-9 target predicate'
@@ -128,6 +139,7 @@ $mixins = @(
     'warn.WarnauticsC4ProtectionMixin',
     'warn.WarnauticsPayloadAuthorizationMixin',
     'warn.WarnauticsLaunchpadAuthorizationMixin',
+    'warn.WarnauticsRocketPodAuthorizationMixin',
     'warn.WarnauticsAim9TargetAuthorizationMixin'
 )
 foreach ($mixin in $mixins) {
