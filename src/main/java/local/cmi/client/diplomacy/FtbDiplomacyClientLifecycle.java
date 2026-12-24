@@ -15,5 +15,11 @@ public final class FtbDiplomacyClientLifecycle {
     @SubscribeEvent
     public static void loggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         FtbDiplomacyClient.disconnect();
+        ColonyMapClient.clear();
+    }
+
+    @SubscribeEvent
+    public static void clientTick(net.neoforged.neoforge.client.event.ClientTickEvent.Post event) {
+        ColonyMapClient.tick();
     }
 }

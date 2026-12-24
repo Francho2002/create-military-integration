@@ -252,3 +252,10 @@ tasks.named('check') { dependsOn 'airWarNativeIntegrationRegression' }
 tasks.named('check') { dependsOn 'airWarEffectProtectionRegression' }
 tasks.register('forbidGameExecution') { doLast { throw new GradleException('Game execution disabled in this development project.') } }
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn 'forbidGameExecution' }
+
+tasks.register('mineColoniesTerritoryRegression', JavaExec) {
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.cmi.diplomacy.MineColoniesTerritoryRegression'
+}
+tasks.named('check') { dependsOn 'mineColoniesTerritoryRegression' }

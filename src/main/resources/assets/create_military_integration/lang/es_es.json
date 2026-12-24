@@ -106,5 +106,7 @@
   "cmi.control.bm.owner_mismatch": "El radar, el nodo de control y el hardpoint deben tener el mismo propietario confirmado.",
   "cmi.control.bm.link_invalid": "Este enlace no coincide con una combinación nativa de radar, nodo de control y hardpoint.",
   "cmi.control.bm.link_source": "Inicia el enlace desde un radar o nodo de control compatible.",
-  "cmi.control.bm.link_expired": "La selección del enlace caducó o cambió. Selecciona otra vez el origen."
+  "cmi.control.bm.link_expired": "La selección del enlace caducó o cambió. Selecciona otra vez el origen.",
+  "cmi.colony_map.marker": "MineColonies: %s",
+  "cmi.legacy_component.reaccredited": "Identidad del componente renovada."
 }

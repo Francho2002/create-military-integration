@@ -369,12 +369,30 @@ public final class FtbTerritoryAdapter {
     private static void notifyIncursionTeam(ServerLevel level, Territory territory, UUID intruderTeam) {
         if (level == null || territory == null || territory.team() == null ||
                 intruderTeam == null || territory.teamId() == null) return;
-        WarningKey key = new WarningKey(level.dimension().location().toString(), territory.teamId(), intruderTeam);
+        notifyIncursionTeam(level, territory.teamId(), territory.team(), intruderTeam);
+    }
+
+    /** Send the same bounded warning for a colony's current FTB team, without creating an FTB claim. */
+    static void notifyColonyIncursion(ServerLevel level, UUID territoryTeam, UUID intruderTeam,
+            OperationalState state, FtbDiplomacyProperties.TerritorialPolicy policy) {
+        if (level == null || territoryTeam == null || intruderTeam == null ||
+                territoryTeam.equals(intruderTeam) || !warningRequired(state, policy)) return;
+        try {
+            var api = dev.ftb.mods.ftbteams.api.FTBTeamsAPI.api();
+            if (api == null || !api.isManagerLoaded() || api.getManager() == null) return;
+            Team team = api.getManager().getTeamByID(territoryTeam).orElse(null);
+            if (team != null && team.isValid() && territoryTeam.equals(team.getId()))
+                notifyIncursionTeam(level, territoryTeam, team, intruderTeam);
+        } catch (RuntimeException unavailable) { /* No notification without a current team. */ }
+    }
+
+    private static void notifyIncursionTeam(ServerLevel level, UUID territoryTeam, Team team, UUID intruderTeam) {
+        WarningKey key = new WarningKey(level.dimension().location().toString(), territoryTeam, intruderTeam);
         long now = System.currentTimeMillis();
         if (!LAST_WARNINGS.tryAcquire(key, now)) return;
-        Component message = Component.translatable("cmi.territory.warning", territory.team().getName());
+        Component message = Component.translatable("cmi.territory.warning", team.getName());
         try {
-            for (var member : territory.team().getOnlineMembers()) member.sendSystemMessage(message);
+            for (var member : team.getOnlineMembers()) member.sendSystemMessage(message);
         } catch (RuntimeException unavailable) {
             // The operational classification remains valid even if FTB's notification view is unavailable.
         }

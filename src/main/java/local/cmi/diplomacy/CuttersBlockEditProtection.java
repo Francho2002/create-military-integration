@@ -2,6 +2,8 @@ package local.cmi.diplomacy;
 
 import dev.ftb.mods.ftbchunks.FTBChunksExpected;
 import dev.ftb.mods.ftbchunks.api.FTBChunksAPI;
+import com.minecolonies.api.colony.permissions.Action;
+import com.minecolonies.api.blocks.AbstractBlockHut;
 import local.cmi.core.CombatServices;
 import local.cmi.core.MountedBlockReference;
 import net.minecraft.core.BlockPos;
@@ -35,7 +37,11 @@ public final class CuttersBlockEditProtection {
             boolean ftbDenied = !managerLoaded || !authenticated || !exactHand || !chunkLoaded || sableSublevel ||
                     api.getManager().shouldPreventInteraction(player, context.getHand(), position,
                             FTBChunksExpected.getBlockBreakProtection(), null);
-            boolean colonyProtected = chunkLoaded && !sableSublevel && mineColoniesProtects(level, position);
+            boolean colonyProtected = chunkLoaded && !sableSublevel && (player == null ||
+                    !MineColoniesTerritory.allowsNativeEdit(level, position, player,
+                            level.getBlockState(position).getBlock() instanceof AbstractBlockHut ||
+                            level.getBlockState(position).getBlock() instanceof com.minecolonies.core.blocks.BlockDecorationController
+                                    ? Action.BREAK_HUTS : Action.BREAK_BLOCKS, context.getHand()));
             return allowsByPolicy(serverThread, authenticated, exactHand, physicalPosition, chunkLoaded,
                     sableSublevel, managerLoaded, ftbDenied, colonyProtected);
         } catch (RuntimeException unavailable) {
@@ -50,7 +56,4 @@ public final class CuttersBlockEditProtection {
                 !sableSublevel && ftbManagerLoaded && !ftbBreakDenied && !mineColoniesProtected;
     }
 
-    private static boolean mineColoniesProtects(ServerLevel level, BlockPos position) {
-        return MineColoniesTerritory.blocks(MineColoniesTerritory.resolve(level, position));
-    }
 }

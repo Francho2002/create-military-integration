@@ -108,5 +108,7 @@
   "cmi.control.bm.link_source": "Start linking from a supported radar or Radar Control Node.",
   "cmi.control.bm.link_expired": "The link selection expired or changed. Select its source again.",
   "cmi.airwar.access.denied": "Only the confirmed owner of the current Air War component can use this control within reach.",
-  "cmi.airwar.filter.invalid": "The target list is invalid or too large; no change was made."
+  "cmi.airwar.filter.invalid": "The target list is invalid or too large; no change was made.",
+  "cmi.colony_map.marker": "MineColonies: %s",
+  "cmi.legacy_component.reaccredited": "Component identity renewed."
 }

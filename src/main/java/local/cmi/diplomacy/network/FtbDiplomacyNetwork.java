@@ -11,6 +11,15 @@ public final class FtbDiplomacyNetwork {
 
     public static void register(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar("3");
+        registrar.playToServer(ColonyMapPayloads.Request.TYPE, ColonyMapPayloads.Request.CODEC, (payload, context) ->
+                context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        var snapshot = ColonyMapService.snapshot(player);
+                        if (snapshot != null) context.reply(snapshot);
+                    }
+                }));
+        registrar.playToClient(ColonyMapPayloads.Response.TYPE, ColonyMapPayloads.Response.CODEC, (payload, context) ->
+                context.enqueueWork(() -> ColonyMapClientDispatch.accept(payload)));
         registrar.playToServer(FtbDiplomacyPayloads.SnapshotRequest.TYPE,
                 FtbDiplomacyPayloads.SnapshotRequest.CODEC, (payload, context) ->
                         context.enqueueWork(() -> {
