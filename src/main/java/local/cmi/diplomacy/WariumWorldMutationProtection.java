@@ -828,9 +828,7 @@ public final class WariumWorldMutationProtection {
                     territory = FtbTerritoryAdapter.resolve(level, position, null);
                     budget.territories.put(key, territory);
                 }
-                boolean colony = net.neoforged.fml.ModList.get().isLoaded("minecolonies") &&
-                        com.minecolonies.api.colony.IColonyManager.getInstance()
-                                .isCoordinateInAnyColony(level, position);
+                boolean colony = MineColoniesTerritory.blocks(MineColoniesTerritory.resolve(level, position));
                 return allowsMutation(territory, thread, physical, loaded, false, colony,
                         budgetAvailable(budget.mutationCount - 1, budget.territories.size(), true));
             } catch (RuntimeException unavailable) {

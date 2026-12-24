@@ -12,6 +12,7 @@ import local.cmi.core.Actor;
 import local.cmi.core.BoundedWarningLimiter;
 import local.cmi.core.Relation;
 import local.cmi.core.SableOwnershipAdapter;
+import local.cmi.core.MountedBlockReference;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -84,6 +85,7 @@ public final class FtbTerritoryAdapter {
         if (!validBlockPosition(level, block))
             return Territory.state(Status.INVALID_POSITION);
         if (!level.hasChunkAt(block)) return Territory.state(Status.CHUNK_UNLOADED);
+        if (!MountedBlockReference.isPhysicalWorldPosition(level, block)) return Territory.state(Status.INVALID_POSITION);
         try {
             FTBChunksAPI.API api = FTBChunksAPI.api();
             return lookup(api, level.dimension(), new ChunkPos(block), true, actorOwner);
@@ -109,6 +111,7 @@ public final class FtbTerritoryAdapter {
         if (level.getServer() == null || !level.getServer().isSameThread())
             return statePair(Status.MANAGER_UNAVAILABLE);
         if (!level.hasChunkAt(block)) return statePair(Status.CHUNK_UNLOADED);
+        if (!MountedBlockReference.isPhysicalWorldPosition(level, block)) return statePair(Status.INVALID_POSITION);
         try {
             return lookupPair(FTBChunksAPI.api(), level.dimension(), new ChunkPos(block), true,
                     firstOwner, secondOwner);

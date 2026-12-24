@@ -13,6 +13,22 @@ public final class WariumStructuralProtectionRegression {
     private WariumStructuralProtectionRegression() {}
 
     public static void main(String[] args) {
+        check(MineColoniesTerritory.blocks(MineColoniesTerritory.Status.CLAIMED) &&
+                        MineColoniesTerritory.blocks(MineColoniesTerritory.Status.UNKNOWN) &&
+                        MineColoniesTerritory.blocks(null) &&
+                        !MineColoniesTerritory.blocks(MineColoniesTerritory.Status.UNCLAIMED) &&
+                        !MineColoniesTerritory.blocks(MineColoniesTerritory.Status.NOT_INSTALLED));
+        var colonyReads = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.BooleanSupplier claimedColony = () -> { colonyReads.incrementAndGet(); return true; };
+        check(MineColoniesTerritory.classify(false, true, claimedColony) == MineColoniesTerritory.Status.UNKNOWN &&
+                MineColoniesTerritory.classify(false, false, claimedColony) == MineColoniesTerritory.Status.UNKNOWN &&
+                MineColoniesTerritory.classify(true, false, claimedColony) == MineColoniesTerritory.Status.NOT_INSTALLED &&
+                colonyReads.get() == 0);
+        check(MineColoniesTerritory.classify(true, true, claimedColony) == MineColoniesTerritory.Status.CLAIMED &&
+                colonyReads.get() == 1 && MineColoniesTerritory.classify(true, true, () -> false) == MineColoniesTerritory.Status.UNCLAIMED);
+        check(MineColoniesTerritory.classify(true, true, null) == MineColoniesTerritory.Status.UNKNOWN &&
+                MineColoniesTerritory.classify(true, true, () -> { throw new IllegalStateException(); }) == MineColoniesTerritory.Status.UNKNOWN &&
+                MineColoniesTerritory.classify(true, true, () -> { throw new NoClassDefFoundError(); }) == MineColoniesTerritory.Status.UNKNOWN);
         var unclaimed = FtbTerritoryAdapter.Territory.state(FtbTerritoryAdapter.Status.UNCLAIMED);
         var own = territory(true, false);
         var ally = territory(false, true);

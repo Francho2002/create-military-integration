@@ -3,11 +3,11 @@ package local.cmi.diplomacy;
 import dev.ftb.mods.ftbchunks.FTBChunksExpected;
 import dev.ftb.mods.ftbchunks.api.FTBChunksAPI;
 import local.cmi.core.CombatServices;
+import local.cmi.core.MountedBlockReference;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.context.UseOnContext;
-import net.neoforged.fml.ModList;
 
 /** Applies the same FTB Chunks break policy used by its native block-break handler. */
 public final class CuttersBlockEditProtection {
@@ -27,9 +27,7 @@ public final class CuttersBlockEditProtection {
                     level.getServer().getPlayerList().getPlayer(player.getUUID()) == player;
             boolean exactHand = authenticated && context.getHand() != null &&
                     player.getItemInHand(context.getHand()) == context.getItemInHand();
-            boolean physicalPosition = position != null &&
-                    position.getY() >= level.getMinBuildHeight() && position.getY() < level.getMaxBuildHeight() &&
-                    level.getWorldBorder().isWithinBounds(position);
+            boolean physicalPosition = MountedBlockReference.isPhysicalWorldPosition(level, position);
             boolean chunkLoaded = physicalPosition && level.hasChunkAt(position);
             boolean sableSublevel = chunkLoaded && CombatServices.sableSubLevelAt(level, position) != null;
             var api = FTBChunksAPI.api();
@@ -53,8 +51,6 @@ public final class CuttersBlockEditProtection {
     }
 
     private static boolean mineColoniesProtects(ServerLevel level, BlockPos position) {
-        return ModList.get().isLoaded("minecolonies") &&
-                com.minecolonies.api.colony.IColonyManager.getInstance()
-                        .isCoordinateInAnyColony(level, position);
+        return MineColoniesTerritory.blocks(MineColoniesTerritory.resolve(level, position));
     }
 }

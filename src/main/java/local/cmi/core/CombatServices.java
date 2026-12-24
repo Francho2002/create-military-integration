@@ -17,6 +17,7 @@ import java.util.function.Function;
 import local.cmi.diplomacy.FtbDiplomacyAdapter;
 import local.cmi.diplomacy.FtbDiplomacyProperties;
 import local.cmi.diplomacy.FtbTerritoryAdapter;
+import local.cmi.diplomacy.MineColoniesTerritory;
 /** Server-thread shared contact snapshots; references are resolved afresh for every engagement. */
 public final class CombatServices {
     private CombatServices(){}
@@ -336,13 +337,12 @@ public final class CombatServices {
     private static boolean independentCombatProtection(ServerLevel level,Vec3 position){
         BlockPos block=FtbTerritoryAdapter.validatedBlockPos(position,level.getMinBuildHeight(),level.getMaxBuildHeight());
         if(block==null||!level.getWorldBorder().isWithinBounds(block)||!level.hasChunkAt(block))return true;
-        return net.neoforged.fml.ModList.get().isLoaded("minecolonies")&&
-                com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level,block);
+        return MineColoniesTerritory.blocks(MineColoniesTerritory.resolve(level, block));
     }
     private static boolean landIffClaimProtected(ServerLevel level,Actor actor,Vec3 position,Iff.Allegiance nativeAllegiance){
         if(actor==null||actor.owner()==null)return false;
         BlockPos block=FtbTerritoryAdapter.validatedBlockPos(position,level.getMinBuildHeight(),level.getMaxBuildHeight());
-        if(block==null)return true;
+        if(!MountedBlockReference.isPhysicalWorldPosition(level,block))return true;
         if(nativeAllegiance!=null&&!nativeAllegianceMatches(actor,nativeAllegiance))return true;
         var allegiance=nativeAllegiance==null
                 ?Iff.Allegiance.of(level,actor.owner(),"",List.of(),actor.iff()==null?"":actor.iff())
@@ -407,8 +407,7 @@ public final class CombatServices {
             if (block == null || block.getY() < level.getMinBuildHeight() || block.getY() >= level.getMaxBuildHeight() ||
                     !level.getWorldBorder().isWithinBounds(block) || !level.hasChunkAt(block)) return true;
             FtbTerritoryAdapter.Territory territory = FtbTerritoryAdapter.resolve(level, block, actor.owner());
-            boolean colonyProtected = net.neoforged.fml.ModList.get().isLoaded("minecolonies") &&
-                    com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level, block);
+            boolean colonyProtected = MineColoniesTerritory.blocks(MineColoniesTerritory.resolve(level, block));
             boolean sameEffectiveTeam = territory.teamId() != null &&
                     territory.teamId().equals(effectiveTeamId) && territory.teamMember();
             boolean ownClaimTransit = FtbTerritoryAdapter.allowsOwnClaimTransit(territory, true,
@@ -435,8 +434,7 @@ public final class CombatServices {
                 :FtbTerritoryAdapter.isProtected(level,actor,position,action);
     }
     private static boolean independentlyProtectedAtLoadedBlock(ServerLevel level,Actor actor,BlockPos block){
-        boolean colonyProtected=net.neoforged.fml.ModList.get().isLoaded("minecolonies")&&
-                com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level,block);
+        boolean colonyProtected=MineColoniesTerritory.blocks(MineColoniesTerritory.resolve(level,block));
         if(independentProtectionBlocks(colonyProtected,false))return true;
         // Preserve the established IFF territorial friend signal. Its ENEMY result is never an authorization.
         if(actor.owner()!=null){

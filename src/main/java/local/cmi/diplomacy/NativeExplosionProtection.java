@@ -200,8 +200,7 @@ public final class NativeExplosionProtection {
                 territory = FtbTerritoryAdapter.resolve(level, block, null);
                 territoryByChunk.put(key, territory);
             }
-            boolean mineColoniesProtected = net.neoforged.fml.ModList.get().isLoaded("minecolonies") &&
-                    com.minecolonies.api.colony.IColonyManager.getInstance().isCoordinateInAnyColony(level, block);
+            boolean mineColoniesProtected = MineColoniesTerritory.blocks(MineColoniesTerritory.resolve(level, block));
             return FtbTerritoryAdapter.protectsNativeExplosion(territory, mineColoniesProtected);
         } catch (RuntimeException unavailable) {
             return true;
