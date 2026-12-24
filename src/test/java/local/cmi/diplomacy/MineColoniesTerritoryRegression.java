@@ -5,6 +5,7 @@ import com.minecolonies.api.colony.claim.IChunkClaimData;
 import com.minecolonies.api.colony.permissions.ColonyPlayer;
 import com.minecolonies.api.colony.permissions.IPermissions;
 import com.minecolonies.api.colony.permissions.Rank;
+import com.minecolonies.api.colony.permissions.Explosions;
 import io.netty.buffer.Unpooled;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
@@ -51,6 +52,15 @@ public final class MineColoniesTerritoryRegression {
         check(!MineColoniesEditProtection.allowsPlacements(List.of(outside, unknown), s -> s, s -> true));
         check(MineColoniesEditProtection.allowsPlacements(java.util.Collections.nCopies(128, claimed), s -> s, s -> true));
         check(!MineColoniesEditProtection.allowsPlacements(java.util.Collections.nCopies(129, claimed), s -> s, s -> true));
+        check(MineColoniesEditProtection.allowsRemoteAction(outside, false));
+        check(MineColoniesEditProtection.allowsRemoteAction(claimed, true));
+        check(!MineColoniesEditProtection.allowsRemoteAction(claimed, false));
+        check(!MineColoniesEditProtection.allowsRemoteAction(unknown, true));
+        check(MineColoniesEditProtection.shouldCancelExplosionStart(false, Explosions.DAMAGE_NOTHING, true, true));
+        check(!MineColoniesEditProtection.shouldCancelExplosionStart(true, Explosions.DAMAGE_NOTHING, true, true));
+        check(!MineColoniesEditProtection.shouldCancelExplosionStart(false, Explosions.DAMAGE_PLAYERS, true, true));
+        check(!MineColoniesEditProtection.shouldCancelExplosionStart(false, Explosions.DAMAGE_NOTHING, false, true));
+        check(!MineColoniesEditProtection.shouldCancelExplosionStart(false, Explosions.DAMAGE_NOTHING, true, false));
         check(ColonyMapService.boundaryMask(7, i -> 7) == 0);
         check(ColonyMapService.boundaryMask(7, i -> new int[]{7, 8, 0, 7}[i]) == 6);
         check(ColonyMapService.boundaryMask(7, i -> i == 1 ? -1 : 7) == -1);
@@ -65,10 +75,28 @@ public final class MineColoniesTerritoryRegression {
         var open = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.UNCLAIMED, null, null, false, false, false, false);
         var closed = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM, null, false, false, false, false);
         var pvp = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM, null, false, false, true, false);
+        var ownedPvp = new FtbTerritoryAdapter.Territory(FtbTerritoryAdapter.Status.CLAIMED, TEAM, null, true, false, true, false);
         check(ColonyPlayerProtection.territoryMatches(enemy, colony, open));
         check(!ColonyPlayerProtection.territoryMatches(enemy, colony, closed));
         check(ColonyPlayerProtection.territoryMatches(enemy, colony, pvp));
         check(!ColonyPlayerProtection.territoryMatches(friend, colony, pvp));
+        var defenderPair = pair(TEAM, OTHER, Relation.NEUTRAL, Relation.ENEMY, false, true, false, false, false);
+        check(ColonyPlayerProtection.defensiveColonyCombat(defenderPair, colony, open,
+                FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE));
+        check(ColonyPlayerProtection.defensiveColonyCombat(defenderPair, colony, ownedPvp,
+                FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE));
+        check(ColonyPlayerProtection.defensiveColonyCombat(
+                pair(TEAM, OTHER, Relation.ENEMY, Relation.ENEMY, true, true, true, false, false), colony, ownedPvp,
+                FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE));
+        check(!ColonyPlayerProtection.defensiveColonyCombat(defenderPair, colony, pvp,
+                FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE));
+        check(!ColonyPlayerProtection.defensiveColonyCombat(defenderPair, colony, closed,
+                FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE));
+        check(!ColonyPlayerProtection.defensiveColonyCombat(defenderPair, colony, ownedPvp,
+                FtbDiplomacyProperties.TerritorialPolicy.WARNING));
+        check(!ColonyPlayerProtection.defensiveColonyCombat(
+                pair(TEAM, OTHER, Relation.NEUTRAL, Relation.ENEMY, false, true, false, false, true), colony, ownedPvp,
+                FtbDiplomacyProperties.TerritorialPolicy.DEFENSIVE));
     }
 
     private static void nativeClaims() {

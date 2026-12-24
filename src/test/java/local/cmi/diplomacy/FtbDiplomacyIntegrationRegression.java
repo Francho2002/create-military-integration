@@ -19,6 +19,7 @@ import local.cmi.core.Relation;
 import local.cmi.core.TargetId;
 import local.cmi.client.diplomacy.DiplomacyUiTestAccess;
 import local.cmi.diplomacy.network.FtbDiplomacyPayloads;
+import local.cmi.diplomacy.network.FtbDiplomacyNetwork;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -246,9 +247,10 @@ public final class FtbDiplomacyIntegrationRegression {
         String commonNetwork = Files.readString(Path.of("src/main/java/local/cmi/diplomacy/network/FtbDiplomacyNetwork.java"));
         String clientHandler = Files.readString(Path.of("src/main/java/local/cmi/client/diplomacy/FtbDiplomacyClient.java"));
         String commonDispatch = Files.readString(Path.of("src/main/java/local/cmi/diplomacy/network/FtbDiplomacyClientDispatch.java"));
-        check(commonNetwork.contains("event.registrar(\"3\")") && count(commonNetwork, "playToServer(") == 2 &&
-                        count(commonNetwork, "playToClient(") == 2 && !clientHandler.contains("RegisterPayloadHandlersEvent"),
-                "the common registrar owns exactly two C2S and two S2C payload registrations under protocol 3; client adds none");
+        check("4".equals(FtbDiplomacyNetwork.PROTOCOL_VERSION) &&
+                        commonNetwork.contains("event.registrar(PROTOCOL_VERSION)") && count(commonNetwork, "playToServer(") == 3 &&
+                        count(commonNetwork, "playToClient(") == 3 && !clientHandler.contains("RegisterPayloadHandlersEvent"),
+                "the common registrar owns exactly three C2S and three S2C payload registrations under protocol 4; client adds none");
         check(!commonNetwork.contains("local.cmi.client") && !commonNetwork.contains("net.minecraft.client") &&
                         !commonDispatch.contains("local.cmi.client") && !commonDispatch.contains("net.minecraft.client"),
                 "common payload registration and dispatch have no direct graphical/client class dependency");

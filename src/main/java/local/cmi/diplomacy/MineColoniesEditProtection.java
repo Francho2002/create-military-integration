@@ -28,6 +28,7 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.animal.horse.Llama;
 import net.neoforged.neoforge.event.entity.player.AttackEntityEvent;
+import net.neoforged.neoforge.event.entity.player.ArrowLooseEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import com.ldtteam.structurize.items.ItemScanTool;
 import net.neoforged.bus.api.EventPriority;
@@ -52,6 +53,7 @@ public final class MineColoniesEditProtection {
         bus.addListener(EventPriority.LOWEST, MineColoniesEditProtection::onExplosionStart);
         bus.addListener(EventPriority.LOWEST, MineColoniesEditProtection::onCitizenAttack);
         bus.addListener(EventPriority.LOWEST, MineColoniesEditProtection::onCitizenDamage);
+        bus.addListener(EventPriority.LOWEST, MineColoniesEditProtection::onArrowLoose);
         bus.addListener(EventPriority.LOWEST, ColonyPlayerProtection::onAttack);
         bus.addListener(EventPriority.LOWEST, ColonyPlayerProtection::onDamage);
     }
@@ -200,14 +202,18 @@ public final class MineColoniesEditProtection {
 
     /** Preserve the native whole-explosion veto when its policy requires it. */
     public static void onExplosionStart(ExplosionEvent.Start event) {
-        if (event.isCanceled() || !(event.getLevel() instanceof ServerLevel level) ||
-                explosionPolicy() != Explosions.DAMAGE_NOTHING) return;
-        try {
-            if (!((ServerConfiguration) MineColonies.getConfig().getServer()).enableColonyProtection.get()) return;
-        } catch (RuntimeException | LinkageError unavailable) { return; }
+        if (event.isCanceled() || !(event.getLevel() instanceof ServerLevel level)) return;
+        var policy = explosionPolicy();
+        if (policy != Explosions.DAMAGE_NOTHING) return;
         var pos = net.minecraft.core.BlockPos.containing(event.getExplosion().center());
-        if (MineColoniesTerritory.physicalMapPosition(level, pos) && MineColoniesTerritory.hasIndexedClaim(level, pos))
+        if (shouldCancelExplosionStart(event.isCanceled(), policy,
+                MineColoniesTerritory.physicalMapPosition(level, pos), MineColoniesTerritory.hasIndexedClaim(level, pos)))
             event.setCanceled(true);
+    }
+
+    static boolean shouldCancelExplosionStart(boolean alreadyCanceled, Explosions policy,
+                                              boolean physicalPosition, boolean claimed) {
+        return !alreadyCanceled && policy == Explosions.DAMAGE_NOTHING && physicalPosition && claimed;
     }
 
     /** Restrict the remaining lists only; never restore blocks or entities removed by another mod. */
@@ -239,6 +245,21 @@ public final class MineColoniesEditProtection {
         Action action = event.getTarget() instanceof com.minecolonies.core.entity.citizen.EntityCitizen
                 ? Action.ATTACK_CITIZEN : Action.ATTACK_ENTITY;
         if (!MineColoniesTerritory.allowsNativeEdit(level, pos, player, action)) event.setCanceled(true);
+    }
+
+    /** Preserve MineColonies' SHOOT_ARROW action even when its optional colony event handler is disabled. */
+    public static void onArrowLoose(ArrowLooseEvent event) {
+        if (event.isCanceled() || !(event.getEntity() instanceof ServerPlayer player)) return;
+        var level = player.serverLevel();
+        var scope = MineColoniesTerritory.placementScope(level, player.blockPosition());
+        if (!allowsRemoteAction(scope, scope == MineColoniesTerritory.PlacementScope.CLAIMED &&
+                MineColoniesTerritory.allowsNativeEdit(level, player.blockPosition(), player, Action.SHOOT_ARROW)))
+            event.setCanceled(true);
+    }
+
+    static boolean allowsRemoteAction(MineColoniesTerritory.PlacementScope scope, boolean nativeAllowed) {
+        return scope == MineColoniesTerritory.PlacementScope.OUTSIDE ||
+                scope == MineColoniesTerritory.PlacementScope.CLAIMED && nativeAllowed;
     }
 
     /** Preserve the native protection for non-hostile players during a colony raid. */
