@@ -28,6 +28,20 @@ function Get-JavapText([string]$ClassName) {
     return ($output -join [Environment]::NewLine)
 }
 
+function Get-JavapMethodSection([string]$Text, [string]$HeaderPattern) {
+    $lines = $Text -split '\r?\n'
+    $start = -1
+    for ($index = 0; $index -lt $lines.Length; $index++) {
+        if ($lines[$index] -match $HeaderPattern) { $start = $index; break }
+    }
+    if ($start -lt 0) { throw "Could not locate javap method section: $HeaderPattern" }
+    $end = $lines.Length
+    for ($index = $start + 1; $index -lt $lines.Length; $index++) {
+        if ($lines[$index] -match '^  (public|protected|private|static) ') { $end = $index; break }
+    }
+    return ($lines[$start..($end - 1)] -join [Environment]::NewLine)
+}
+
 function Assert-Contains([string]$Text, [string]$Needle, [string]$Description) {
     if (-not $Text.Contains($Needle)) { throw "Missing exact Warnautics contract: $Description ($Needle)" }
 }
@@ -71,16 +85,60 @@ foreach ($contract in $payloadDescriptors.GetEnumerator()) {
 $launchpad = Get-JavapText 'com.cbc_more_content.block.MissileLaunchpadBlock'
 Assert-Contains $launchpad 'launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos,' 'launch entry point'
 Assert-Contains $launchpad 'descriptor: (Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)Lcom/cbc_more_content/block/MissileLaunchpadBlock$Result;' 'launch handler descriptor'
-Assert-Contains $launchpad 'CruiseMissileProjectile.setController:(Lnet/minecraft/core/BlockPos;)V' 'radar launch attribution callsite'
+Assert-Contains $launchpad 'CruiseMissileProjectile.setGuidance:(Lcom/cbc_more_content/block/CruiseMissileBlockEntity$Guidance;Lnet/minecraft/core/BlockPos;I)V' 'native effective guidance target setter'
+Assert-Contains $launchpad 'CruiseMissileProjectile.setTargetEntity:(Lnet/minecraft/world/entity/Entity;)V' 'native effective radar entity setter'
 Assert-Contains $launchpad 'RadarCompat.selectedContact:' 'native selected contact read'
+Assert-Contains $launchpad 'RadarCompat.selectedTargetPos:' 'native coordinate fallback site requiring CMI rejection'
 Assert-Contains $launchpad 'SableDropCompat.resolveLaunch:' 'native launch frame and Sable transform callsite'
+Assert-Contains $launchpad 'SableDropCompat.resolveLaunch:(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;)Lcom/cbc_more_content/compat/SableDropCompat$LaunchFrame;' 'exact native launch frame descriptor'
 Assert-Contains $launchpad 'ServerLevel.addFreshEntity:(Lnet/minecraft/world/entity/Entity;)Z' 'native cruise missile spawn callsite'
+Assert-Contains $launchpad 'MissileLaunchpadBlockEntity.setMissile:(Lnet/minecraft/world/item/ItemStack;)V' 'native loaded missile consumption after spawn'
+$launchpadMethod = Get-JavapMethodSection $launchpad '^  public static .* launch\('
+$launchpadSpawnAt = $launchpadMethod.IndexOf('ServerLevel.addFreshEntity:(Lnet/minecraft/world/entity/Entity;)Z')
+$launchpadConsumeAt = $launchpadMethod.IndexOf('MissileLaunchpadBlockEntity.setMissile:(Lnet/minecraft/world/item/ItemStack;)V')
+if ($launchpadSpawnAt -lt 0 -or $launchpadConsumeAt -lt $launchpadSpawnAt) {
+    throw 'Missile launchpad must reach addFreshEntity before clearing its loaded missile'
+}
 
 $rocketPod = Get-JavapText 'com.cbc_more_content.block.RocketPodBlock'
 Assert-Contains $rocketPod 'launchRocket(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos,' 'aircraft Rocket Pod launch entry'
 Assert-Contains $rocketPod 'descriptor: (Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)Z' 'Rocket Pod launch handler descriptor'
 Assert-Contains $rocketPod 'SableDropCompat.resolveLaunch:' 'native Rocket Pod launch frame and Sable transform callsite'
+Assert-Contains $rocketPod 'SableDropCompat.resolveLaunch:(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/phys/Vec3;)Lcom/cbc_more_content/compat/SableDropCompat$LaunchFrame;' 'exact Rocket Pod launch frame descriptor'
 Assert-Contains $rocketPod 'ServerLevel.addFreshEntity:(Lnet/minecraft/world/entity/Entity;)Z' 'native Rocket Pod projectile spawn callsite'
+$rocketPodEntity = Get-JavapText 'com.cbc_more_content.block.RocketPodBlockEntity'
+Assert-Contains $rocketPodEntity 'RocketPodBlock.launchRocket:(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)Z' 'caller that consumes a Rocket Pod salvo item only after launch success'
+Assert-Contains $rocketPodEntity 'NonNullList.set:(ILjava/lang/Object;)Ljava/lang/Object;' 'native Rocket Pod salvo item consumption'
+$rocketPodTick = Get-JavapMethodSection $rocketPodEntity '^  public static void serverTick\('
+$rocketLaunchAt = $rocketPodTick.IndexOf('RocketPodBlock.launchRocket:(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)Z')
+$rocketConsumeAt = $rocketPodTick.IndexOf('NonNullList.set:(ILjava/lang/Object;)Ljava/lang/Object;')
+if ($rocketLaunchAt -lt 0 -or $rocketConsumeAt -lt $rocketLaunchAt) {
+    throw 'Rocket Pod salvo item is not consumed after launchRocket reports success'
+}
+
+$launchpadMixinPath = Join-Path $PSScriptRoot '..\src\main\java\local\cmi\mixin\warn\WarnauticsLaunchpadAuthorizationMixin.java'
+$launchpadMixin = Get-Content -LiteralPath $launchpadMixinPath -Raw
+foreach ($contract in @(
+    '@WrapMethod(method = LAUNCH',
+    'withCruiseMissileLaunch',
+    'SableDropCompat;resolveLaunch(',
+    'acceptNativeCruiseLaunchFrame',
+    'validateNativeCruiseGuidanceTarget',
+    'validateNativeCruiseTargetEntity',
+    'beforeNativeCruiseMissileSpawn',
+    'afterNativeCruiseMissileSpawn'
+)) { Assert-Contains $launchpadMixin $contract "Cruise launch lifecycle handler $contract" }
+if ($launchpadMixin.Contains('setController(')) { throw 'Cruise launch attribution must use the scoped launchpad owner, not setController/radar identity' }
+
+$rocketMixinPath = Join-Path $PSScriptRoot '..\src\main\java\local\cmi\mixin\warn\WarnauticsRocketPodAuthorizationMixin.java'
+$rocketMixin = Get-Content -LiteralPath $rocketMixinPath -Raw
+foreach ($contract in @(
+    'withRocketPodLaunch',
+    'SableDropCompat;resolveLaunch(',
+    'acceptNativeRocketPodLaunchFrame',
+    'beforeNativeRocketPodSpawn',
+    'afterNativeRocketPodSpawn'
+)) { Assert-Contains $rocketMixin $contract "Rocket Pod launch lifecycle handler $contract" }
 
 $aim9 = Get-JavapText 'com.cbc_more_content.block.Aim9BlockEntity'
 Assert-Contains $aim9 'lambda$serverTick$3(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos,' 'Aim-9 target predicate'

@@ -1,6 +1,7 @@
 package local.cmi.core;
 
 import java.util.Set;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 /** Exact 1.2.1 registry vocabulary and fail-closed gates for optional Warnautics adapters. */
@@ -68,6 +69,30 @@ public final class WarnauticsNativeControlsPolicy {
                 Math.abs(actual.x - expected.x) <= tolerance &&
                 Math.abs(actual.y - expected.y) <= tolerance &&
                 Math.abs(actual.z - expected.z) <= tolerance;
+    }
+
+    /** The native resolver must receive the exact loaded endpoint, muzzle, zero launch velocity and orientation. */
+    public static boolean nativeLaunchArgumentsMatch(BlockPos actualLookup, BlockPos expectedLookup,
+            Vec3 actualAnchor, Vec3 expectedAnchor, Vec3 actualVelocity, Vec3 actualDirection,
+            Vec3 expectedDirection, double anchorTolerance) {
+        return actualLookup != null && actualLookup.equals(expectedLookup) &&
+                launchFramePositionMatches(actualAnchor, expectedAnchor, anchorTolerance) &&
+                finite(actualVelocity) && actualVelocity.lengthSqr() <= 1.0e-12 &&
+                finite(actualDirection) && finite(expectedDirection) &&
+                actualDirection.distanceToSqr(expectedDirection) <= 1.0e-12;
+    }
+
+    /** Confirms the physical frame returned by the native Sable resolver, not a second independently resolved frame. */
+    public static boolean nativeLaunchFrameMatches(Vec3 actualPosition, Vec3 actualDirection,
+            Vec3 expectedPhysicalPosition, Vec3 expectedPhysicalDirection, double positionTolerance) {
+        return launchFramePositionMatches(actualPosition, expectedPhysicalPosition, positionTolerance) &&
+                finite(actualDirection) && finite(expectedPhysicalDirection) &&
+                actualDirection.distanceToSqr(expectedPhysicalDirection) <= 1.0e-10;
+    }
+
+    /** The native caller may report a launch only when the exact entity was accepted by the server level. */
+    public static boolean launchResultMatchesSpawn(boolean nativeReportedSuccess, boolean spawnAccepted) {
+        return nativeReportedSuccess == spawnAccepted;
     }
 
     private static boolean finite(Vec3 point) {

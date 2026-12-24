@@ -57,7 +57,7 @@ public final class WarnauticsIntegrationRegression {
         try { controls = Files.readString(Path.of("src/main/java/local/cmi/core/WarnauticsNativeControls.java")); }
         catch (java.io.IOException failure) { throw new AssertionError("cannot inspect production Warnautics controls", failure); }
         int ownerGateStart = controls.indexOf("private static boolean authorizedCurrentOwner(");
-        int ownerGateEnd = controls.indexOf("/** Gate at the native launch entry", ownerGateStart);
+        int ownerGateEnd = controls.indexOf("/** True when the current launchpad", ownerGateStart);
         String ownerGate = ownerGateStart < 0 || ownerGateEnd < 0 ? "" : controls.substring(ownerGateStart, ownerGateEnd);
         check(ownerGate.contains("MountedBlockReference.currentForLoadedComponent(level, component)") &&
                         ownerGate.contains("NativeConfigurationService.authorize(level, player, reference, component)") &&
@@ -71,27 +71,55 @@ public final class WarnauticsIntegrationRegression {
                         !radarGate.contains("sableSubLevelAt"),
                 "only exact audited radar settings components can use the shared mounted authorization path");
         check(controls.contains("public static boolean allowMissileLaunch") &&
-                        controls.contains("missileLaunchFrameCurrent(level, launchpadPosition)") &&
+                        controls.contains("acceptNativeCruiseLaunchFrame") &&
+                        !controls.contains("compat.getMethod(\"resolveLaunch\"") &&
                         controls.contains("CombatServices.sableSubLevelAt(level, interceptorPosition) != null"),
-                "Aim-9 remains closed while Sable launchpad firing is limited to the verified native physical frame");
+                "Aim-9 remains closed and Sable launchpads validate the actual native frame without a second resolver call");
         check(controls.contains("SableDropCompat") &&
                         controls.contains("worldPointFromStoredPlotPosition") &&
                         controls.contains("worldDirectionFromStoredPlotDirection") &&
-                        controls.contains("recordMountedRocketPodProjectile"),
+                        controls.contains("afterNativeRocketPodSpawn") &&
+                        controls.contains("afterNativeCruiseMissileSpawn"),
                 "mounted Warnautics adapters reuse native Sable launch kinematics and shared coordinate contracts");
         String rocketMixin;
         try { rocketMixin = Files.readString(Path.of("src/main/java/local/cmi/mixin/warn/WarnauticsRocketPodAuthorizationMixin.java")); }
         catch (java.io.IOException failure) { throw new AssertionError("cannot inspect production Rocket Pod mixin", failure); }
         check(rocketMixin.contains("launchRocket(Lnet/minecraft/server/level/ServerLevel;") &&
                         rocketMixin.contains("ServerLevel;addFreshEntity(Lnet/minecraft/world/entity/Entity;)Z") &&
-                        rocketMixin.contains("withRocketPodLaunch") && rocketMixin.contains("recordMountedRocketPodProjectile"),
-                "Rocket Pod production wrapper gates the native launch and records only a successfully added projectile");
+                        rocketMixin.contains("SableDropCompat;resolveLaunch(") &&
+                        rocketMixin.contains("withRocketPodLaunch") &&
+                        rocketMixin.contains("acceptNativeRocketPodLaunchFrame") &&
+                        rocketMixin.contains("afterNativeRocketPodSpawn"),
+                "Rocket Pod wraps the exact native frame and spawn result inside its mounted launch scope");
         check(rocketMixin.contains("private static boolean cmi$authorizeMountedRocketPod(ServerLevel level, BlockPos position, BlockState state,") &&
                         rocketMixin.contains("Operation<Boolean> original)") &&
                         rocketMixin.contains("original.call(level, position, state)") &&
                         rocketMixin.contains("private static boolean cmi$recordConfirmedMountedLaunch(ServerLevel level, Entity projectile,") &&
+                        rocketMixin.contains("beforeNativeRocketPodSpawn(level, projectile)") &&
                         rocketMixin.contains("original.call(level, projectile)"),
                 "Rocket Pod WrapMethod and WrapOperation handlers match the static target and addFreshEntity arguments");
+        String launchpadMixin;
+        try { launchpadMixin = Files.readString(Path.of("src/main/java/local/cmi/mixin/warn/WarnauticsLaunchpadAuthorizationMixin.java")); }
+        catch (java.io.IOException failure) { throw new AssertionError("cannot inspect production Cruise Missile mixin", failure); }
+        check(launchpadMixin.contains("@WrapMethod(method = LAUNCH") &&
+                        launchpadMixin.contains("withCruiseMissileLaunch") &&
+                        launchpadMixin.contains("SableDropCompat;resolveLaunch(") &&
+                        launchpadMixin.contains("acceptNativeCruiseLaunchFrame") &&
+                        launchpadMixin.contains("validateNativeCruiseGuidanceTarget") &&
+                        launchpadMixin.contains("validateNativeCruiseTargetEntity") &&
+                        launchpadMixin.contains("afterNativeCruiseMissileSpawn") &&
+                        !launchpadMixin.contains("setController("),
+                "Cruise launches use a launcher-owned scope, exact native frame and effective entity target; radar controller is not the author");
+        check(controls.contains("CombatServices.recordLaunchAttribution(projectile.getPersistentData(), level, launcher)") &&
+                        controls.contains("scope.launch.actor().owner().equals(launcher.owner())"),
+                "historical attribution is written only after spawn acceptance and uses the currently confirmed launcher owner");
+        check(controls.contains("ThreadLocal<Deque<LaunchScope>> NATIVE_LAUNCH_SCOPES") &&
+                        controls.contains("pushLaunchScope(scope)") && controls.contains("popLaunchScope(scope)") &&
+                        controls.contains("finally {\n            popLaunchScope(scope);\n        }") &&
+                        controls.contains("scope.frameCaptured || scope.nativeFrame == null") &&
+                        controls.contains("scope.spawnAttempted || !scope.frameCaptured") &&
+                        controls.contains("!scope.spawnAttempted || scope.spawnConfirmed || !accepted"),
+                "nested launch scopes are one-use and cleaned in finally; spawn rejection aborts before native consumption");
         int bombGateStart = controls.indexOf("public static boolean authorizedConfigureBombPayload(");
         int bombGateEnd = controls.indexOf("/** Preserve the native password-protected disarm route", bombGateStart);
         String bombGate = bombGateStart < 0 || bombGateEnd < 0 ? "" : controls.substring(bombGateStart, bombGateEnd);
@@ -170,6 +198,33 @@ public final class WarnauticsIntegrationRegression {
                         !WarnauticsNativeControlsPolicy.launchFramePositionMatches(muzzle.add(0.0061, 0.0, 0.0),
                                 muzzle, 0.006000001),
                 "physical Rocket Pod frame accepts only the native +/-0.006 muzzle scatter");
+        BlockPos launchBlock = new BlockPos(10, 64, -4);
+        BlockPos exactLookup = launchBlock.relative(net.minecraft.core.Direction.EAST);
+        Vec3 baseAnchor = Vec3.atCenterOf(launchBlock).add(1.75, 0.0, 0.0);
+        Vec3 nativeDirection = new Vec3(1.0, 0.0, 0.0);
+        check(WarnauticsNativeControlsPolicy.nativeLaunchArgumentsMatch(exactLookup, exactLookup,
+                        baseAnchor.add(-0.006, 0.004, 0.001), baseAnchor, Vec3.ZERO, nativeDirection,
+                        nativeDirection, 0.006000001),
+                "actual Rocket Pod resolver arguments accept only the documented scatter around its native muzzle");
+        check(!WarnauticsNativeControlsPolicy.nativeLaunchArgumentsMatch(exactLookup.offset(1, 0, 0), exactLookup,
+                        baseAnchor, baseAnchor, Vec3.ZERO, nativeDirection, nativeDirection, 0.006000001) &&
+                        !WarnauticsNativeControlsPolicy.nativeLaunchArgumentsMatch(exactLookup, exactLookup,
+                                baseAnchor.add(0.0061, 0.0, 0.0), baseAnchor, Vec3.ZERO, nativeDirection,
+                                nativeDirection, 0.006000001) &&
+                        !WarnauticsNativeControlsPolicy.nativeLaunchArgumentsMatch(exactLookup, exactLookup,
+                                baseAnchor, baseAnchor, new Vec3(0.0, 0.1, 0.0), nativeDirection,
+                                nativeDirection, 0.006000001),
+                "a different endpoint, excessive scatter or substituted launch velocity is rejected");
+        check(WarnauticsNativeControlsPolicy.nativeLaunchFrameMatches(muzzle.add(20, 1, -8),
+                        new Vec3(0.0, 1.0, 0.0), muzzle.add(20, 1, -8), new Vec3(0.0, 1.0, 0.0), 1.0e-6) &&
+                        !WarnauticsNativeControlsPolicy.nativeLaunchFrameMatches(muzzle,
+                                new Vec3(0.0, 1.0, 0.0), muzzle.add(100, 0, 0),
+                                new Vec3(0.0, 1.0, 0.0), 1.0e-6),
+                "the frame validator accepts the exact physical pose and rejects an untransformed stored-coordinate fallback");
+        check(WarnauticsNativeControlsPolicy.launchResultMatchesSpawn(true, true) &&
+                        WarnauticsNativeControlsPolicy.launchResultMatchesSpawn(false, false) &&
+                        !WarnauticsNativeControlsPolicy.launchResultMatchesSpawn(true, false),
+                "native launch success is consistent only with a confirmed addFreshEntity result");
         check(!CombatServices.neutralizableClassification("cbc_more_content:cruise_missile", Entity.class, true) &&
                         !CombatServices.neutralizableClassification("cbc_more_content:hydra_70", Entity.class, true),
                 "mounted Warnautics integration does not expand Aim-9 or CIWS neutralization policy");
