@@ -1,39 +1,37 @@
-# Create Military Integration
+# Create Military Integration 0.2.0-RC1
 
-Complemento experimental para Minecraft 1.21.1 / NeoForge **21.1.265**, con las versiones locales fijadas en `dependency-hashes.properties`.
+CMI integra controles administrativos, diplomacia y protecciones territoriales con los sistemas originales del perfil objetivo de Minecraft 1.21.1 y NeoForge 21.1.265.
 
-**No es una integración militar completa ni una versión lista para el servidor habitual.** Se ha compilado y revisado estáticamente; no se ha iniciado Minecraft para comprobar mixins o comportamiento. El detalle funcional está en [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+**Estado:** candidato estático para revisión de Sol. No es una autorización de instalación ni un lanzamiento final. La matriz actual de funcionalidades, bloqueos y deuda runtime está en [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md). El contraste de dependencias y la identidad del artefacto están en [el informe RC1](docs/cmi-0.2.0/RELEASE-CANDIDATE-0.2.0-RC1.md).
+
+## Alcance actual
+
+- La configuración contextual se valida en el servidor y usa propiedad acreditada de componentes terrestres. Sable Cleanup sigue siendo la única autoridad de propiedad de subniveles Sable.
+- FTB Teams es la autoridad diplomática de CMI. MineColonies se integra por sus registros territoriales nativos y conserva sus configuraciones actuales.
+- Las protecciones localizadas de CBC, Warium CE, Project: Explosive, Air War y Warnautics reutilizan los contratos existentes de CMI. Sus límites y las operaciones no cubiertas están documentados por integración.
+- CMI no registra comandos propios de configuración. Las interfaces nativas existentes se conservan.
+
+La existencia de una integración estática no acredita por sí misma que una función sea jugable. CIWS y Radar Spear sobre Sable, la neutralización ampliada de Aim-9 y la propiedad CMI de DropBomb siguen bloqueadas o pendientes según sus contratos.
 
 ## Compilar
 
-Requiere un JDK 21. Los originales se leen desde sus directorios y nunca se empaquetan en el complemento.
+Requiere JDK 21 y los JAR externos exactos del perfil que se quiera verificar. Los originales se leen desde sus directorios y no se empaquetan en CMI.
 
-```powershell
-.\gradlew.bat --gradle-user-home .gradle-home `
-  -PmodpackDir="RUTA_AL_PERFIL/mods" `
-  -PcandidatesDir="RUTA_A/_descompiled/mods" build
-```
+    $mods = 'RUTA_AL_DIRECTORIO_DE_MODS'
+    .\gradlew.bat --gradle-user-home .gradle-home "-PmodpackDir=$mods" "-PcandidatesDir=$mods" --offline verifyDependencies jar
 
-Los candidatos externos deben llamarse `create_radar-5.1.3-1.21.1.jar`, `create-better-targeting-1.0.0.1.jar` y `Sable_Cleanup_0.4.0.jar`; se verifica su contenido por SHA-256, no solo por nombre. Las dependencias de desarrollo de Minecraft/NeoForge se descargan en la caché del proyecto. Los comandos de ejecución del juego están bloqueados por el build.
+El artefacto candidato se genera en build/libs/create-military-integration-0.2.0-RC1.jar, junto al JAR de fuentes. El build no instala el archivo ni inicia Minecraft.
 
-Salida: `build/libs/create-military-integration-0.1.0-dev.jar`, junto al JAR de fuentes. Ninguna tarea instala esos archivos en el modpack.
+Las trece dependencias obligatorias están fijadas en [dependency-hashes.properties](dependency-hashes.properties). Warnautics CE 1.2.1, Project: Explosive y Air War continúan siendo dependencias opcionales cuando corresponde a cada integración.
 
-## Política del servidor
+## Informes de integración
 
-Los blancos desconocidos y neutrales se rechazan. Una relación hostil explícita nunca invalida una relación aliada acreditada. Se protegen ciudadanos MineColonies, todas las zonas reconocidas como colonia y reclamaciones FTB amigas de manera conservadora. Esto puede impedir disparos desde o a través de esas zonas: no equivale a un sistema flexible de reglas de guerra.
+Los informes de ciclo conservan la evidencia detallada. [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) reúne el estado vigente sin reemplazar esas fuentes.
 
-La raíz `/cmi` requiere `permission level 2`. El único comando transitorio restante es `/cmi heat`, pendiente de sustitución en el Ciclo 09. La configuración del buscador IR se realiza desde su interacción contextual y ya no requiere `/cmi interceptor`. Los componentes terrestres compatibles capturan al jugador autenticado que los coloca; Sable Cleanup sigue siendo la única autoridad de propiedad de plataformas Sable.
+- [MineColonies territorial](docs/cmi-0.2.0/MINECOLONIES-TERRITORIAL-INTEGRATION.md)
+- [Warnautics CE 1.2.1](docs/cmi-0.2.0/CYCLE-10B-WARNAUTICS-INTEGRATION.md)
+- [Seguridad territorial y Sable](docs/cmi-0.2.0/CYCLE-09C-TERRITORIAL-SAFETY-AND-CLOSURE.md)
+- [Radar y sistemas montados sobre Sable](docs/cmi-0.2.0/CYCLE-09C.3-MOUNTED-RADAR-CONSISTENCY.md)
+- [Validación runtime asistida](docs/cmi-0.2.0/CYCLE-10A.3-ASSISTED-CLIENT-SERVER-VALIDATION.md)
 
-El inventario histórico de rutas y sus sustituciones se conserva en [Cycle 04.A](docs/cmi-0.2.0/CYCLE-04A-NATIVE-CONFIGURATION-FOUNDATION.md); el inventario operativo actualizado está en [Cycle 05.C](docs/cmi-0.2.0/CYCLE-05C-GUIDED-MUNITIONS.md).
-
-No se alteran globalmente las unidades CIWS hostiles de Warium. La automatización de Radars necesita la autorización y el corredor verificados por CMI. Las misiones de coordenadas sin blanco identificado se rechazan.
-
-Las relaciones entre facciones se consultan y administran desde **Diplomacia** dentro de la pantalla original de FTB Teams. Las alianzas solo se confirman cuando son recíprocas; la hostilidad es dirigida y ya no se configura mediante comandos CMI.
-
-## Dependencias
-
-Create 6.0.10; Aeronautics 1.3.2; Sable 2.0.6; Sable Cleanup 0.4.0; CBC 5.11.7; CBC Neo Warfare 0.0.6v; CBC Warium Projectiles 1.2.0; Warium CE 1.0.4; Create Radars 5.1.3-1.21.1; Better Targeting 1.0.0.1. FTB Teams/Chunks y MineColonies corresponden al perfil auditado. No requiere Simulated Missiles ni Create Aero Radars.
-
-## Código externo
-
-No contiene fuentes decompiladas ni JAR de los mods originales. El código de integración usa firmas e interfaces de las versiones existentes. Consulta [THIRD_PARTY.md](THIRD_PARTY.md).
+CMI no contiene fuentes decompiladas ni empaqueta JAR de terceros. Consulta [THIRD_PARTY.md](THIRD_PARTY.md).

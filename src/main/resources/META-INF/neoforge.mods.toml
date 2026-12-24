@@ -3,9 +3,9 @@ loaderVersion="[4,)"
 license="All Rights Reserved"
 [[mods]]
 modId="create_military_integration"
-version="0.1.0-dev"
+version="0.2.0-RC1"
 displayName="Create Military Integration"
-description='''Server-authoritative integration for the pinned Create/Sable/CBC military pack. Development build: see implementation status before use.'''
+description='''Server-authoritative integration for the pinned Create/Sable/CBC military pack. Release candidate for review. See IMPLEMENTATION_STATUS.md for implemented scope and runtime limitations.'''
 [[mixins]]
 config="cmi.mixins.json"
 [[dependencies.create_military_integration]]
