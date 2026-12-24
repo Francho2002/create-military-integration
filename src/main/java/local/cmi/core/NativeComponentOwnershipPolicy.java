@@ -38,7 +38,8 @@ public final class NativeComponentOwnershipPolicy {
 
     /** Optional Air War support is keyed by the exact registry IDs, never by optional class linkage. */
     static boolean supportsPlacementCaptureId(String registryId) {
-        return AirWarNativeControlsPolicy.placementCaptureType(registryId);
+        return AirWarNativeControlsPolicy.placementCaptureType(registryId) ||
+                WarnauticsNativeControlsPolicy.placementCaptureType(registryId);
     }
 
     public static Endpoint betterMissilesEndpoint(BlockEntity component) {

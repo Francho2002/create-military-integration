@@ -239,6 +239,11 @@ tasks.register('airWarEffectProtectionRegression', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'local.cmi.diplomacy.AirWarEffectProtectionRegression'
 }
+tasks.register('warnauticsIntegrationRegression', JavaExec) {
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.cmi.core.WarnauticsIntegrationRegression'
+}
 // Regression entry points run as JavaExec above; this project has no JUnit engine.
 tasks.named('test', Test) { failOnNoDiscoveredTests = false }
 tasks.named('check') { dependsOn 'guidanceModeRegression', 'managedGuidanceNbtRegression', 'geometryIntersectionRegression', 'radarSpearModeRegression', 'radarSpearImpactRegression', 'radarSpearStructuralRegression', 'radarSpearBlastGeometryRegression', 'shotContextRegression', 'shipOwnershipRegression', 'sableOwnershipAdapterRegression', 'ftbDiplomacyRegression', 'ftbDiplomacyIntegrationRegression', 'ftbTerritoryRegression', 'ftbOperationalPolicyRegression', 'radarSpearLockRegression', 'ciwsPolicyRegression', 'mountedBlockReferenceRegression', 'ciwsMotionRegression', 'ciwsCoordinationRegression', 'projectExplosiveCompatibilityRegression', 'projectExplosiveInterceptionRegression', 'projectExplosivePermitRegression', 'operationalCoreRegression', 'betterTargetingIntegrationRegression', 'safetyPerformanceRegression', 'nativeConfigurationRegression', 'nativeControlsIntegrationRegression', 'cbcCompatibilityRegression', 'automaticWeaponIntegrationRegression', 'guidedMunitionsIntegrationRegression', 'wariumStructuralProtectionRegression' }

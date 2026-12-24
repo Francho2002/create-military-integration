@@ -132,7 +132,8 @@ public final class CombatServices {
         if(entityClass==null)return false;
         if(rbasamoyai.createbigcannons.munitions.AbstractCannonProjectile.class.isAssignableFrom(entityClass)||
                 riftyboi.cbcmodernwarfare.munitions.contraptions.MunitionsPhysicsContraptionEntity.class.isAssignableFrom(entityClass))return true;
-        return vanillaProjectile&&registryId!=null&&WARIUM_PROJECTILE_IDS.contains(registryId);
+        return registryId!=null&&WarnauticsNativeControlsPolicy.projectileId(registryId)||
+                vanillaProjectile&&registryId!=null&&WARIUM_PROJECTILE_IDS.contains(registryId);
     }
     private static boolean hasVersionedLaunchAttribution(net.minecraft.nbt.CompoundTag data){
         return data!=null&&data.contains("cmiLaunchAttributionVersion",net.minecraft.nbt.Tag.TAG_INT)&&
@@ -144,7 +145,9 @@ public final class CombatServices {
         return key!=null&&neutralizableClassification(key.toString(),e.getClass(),e instanceof Projectile);
     }
     static boolean neutralizableClassification(String registryId,Class<?> entityClass,boolean vanillaProjectile){
-        return NeutralizationPolicy.allows(registryId,legacyProjectileClassification(entityClass,registryId,vanillaProjectile));
+        boolean recognized=legacyProjectileClassification(entityClass,registryId,vanillaProjectile)&&
+                !WarnauticsNativeControlsPolicy.projectileId(registryId);
+        return NeutralizationPolicy.allows(registryId,recognized);
     }
     private static MilitaryContact entity(ServerLevel l,Entity e){var a=actor(l,e);return new MilitaryContact(new TargetId(TargetId.Kind.ENTITY,e.getUUID()),e.getBoundingBox().getCenter(),e.getDeltaMovement(),e.getBoundingBox(),a.owner(),a.platform(),projectile(e),e instanceof LivingEntity&&!e.fireImmune(),l.getGameTime());}
     private static MilitaryContact ship(ServerLevel l,SubLevelAccess s){var b=s.boundingBox();var id=s.getUniqueId();var a=SableOwnershipAdapter.actor(id,SableOwnershipAdapter.resolve(l,id));return MilitaryContact.sableSublevel(id,Ships.boundsCenter(s),Ships.velocityAt(l,s,Ships.boundsCenter(s)),new AABB(b.minX(),b.minY(),b.minZ(),b.maxX(),b.maxY(),b.maxZ()),a.owner(),l.getGameTime());}
@@ -468,13 +471,15 @@ public final class CombatServices {
         Entity target=level.getEntity(observed.id().uuid());
         if(target==null||!target.isAlive()||target.level()!=level||level.getEntity(target.getUUID())!=target)return null;
         var key=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(target.getType());
-        boolean recognized=legacyProjectileClassification(target.getClass(),key==null?null:key.toString(),target instanceof Projectile);
+        String registryId=key==null?null:key.toString();
+        boolean recognized=legacyProjectileClassification(target.getClass(),registryId,target instanceof Projectile)&&
+                !WarnauticsNativeControlsPolicy.projectileId(registryId);
         Actor targetActor=actor(level,target);
         boolean targetAttributed=targetActor.owner()!=null&&
                 (targetActor.historicalLaunch()||identityConfirmed(level,targetActor));
         Relation currentRelation=relation(level,observer,current.get());
         boolean protectedTarget=isProtectedForEntityDamage(level,observer,target);
-        return new NeutralizationCandidate(target,key==null?null:key.toString(),recognized,
+        return new NeutralizationCandidate(target,registryId,recognized,
                 identityConfirmed(level,observer),targetAttributed,currentRelation,protectedTarget);
     }
     public static boolean canNeutralize(ServerLevel level,Actor observer,MilitaryContact observed){

@@ -22,7 +22,19 @@ public final class NativeExplosionProtection {
             "projectexplosive:small_bomb",
             "projectexplosive:big_bomb",
             "projectexplosive:icbm",
-            "projectexplosive:icbm_booster");
+            "projectexplosive:icbm_booster",
+            "cbc_more_content:aim9",
+            "cbc_more_content:c4",
+            "cbc_more_content:cruise_missile",
+            "cbc_more_content:unguided_rocket",
+            "cbc_more_content:hydra_70",
+            "cbc_more_content:grenade",
+            "cbc_more_content:small_bomb",
+            "cbc_more_content:sea_bomb",
+            "cbc_more_content:large_sea_bomb",
+            "cbc_more_content:medium_bomb",
+            "cbc_more_content:large_bomb",
+            "cbc_more_content:moab");
     private static final int MAX_BLOCKS = 12_000;
     private static final int MAX_TERRITORY_CHUNKS = 256;
     private static final int MAX_ENTITIES = 256;
@@ -76,8 +88,10 @@ public final class NativeExplosionProtection {
         var explosion = event.getExplosion();
         boolean scopedWarium = WariumWorldMutationProtection.isCurrentWariumExplosion(level, explosion);
         boolean scopedAirWar = WariumWorldMutationProtection.isCurrentAirWarExplosion(level, explosion);
+        boolean scopedWarnautics = WarnauticsEffectProtection.isCurrentExplosion(level, explosion);
         if (!shouldProcessExplosion(true, source == null || source.level() == level,
-                scopedWarium || scopedAirWar, source == null ? null : registryId(source))) return;
+                scopedWarium || scopedAirWar || scopedWarnautics,
+                source == null ? null : registryId(source))) return;
 
         Actor author = scopedWarium
                 ? WariumWorldMutationProtection.currentExplosionAuthor(level, explosion)
@@ -170,7 +184,7 @@ public final class NativeExplosionProtection {
         }
     }
 
-    private static boolean protectedPosition(ServerLevel level, BlockPos block,
+    static boolean protectedPosition(ServerLevel level, BlockPos block,
             Map<Long, FtbTerritoryAdapter.Territory> territoryByChunk) {
         if (block == null || block.getY() < level.getMinBuildHeight() ||
                 block.getY() >= level.getMaxBuildHeight() || !level.getWorldBorder().isWithinBounds(block) ||

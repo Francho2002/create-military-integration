@@ -83,3 +83,8 @@ modId="minecolonies"
 type="required"
 versionRange="[1.1.1403-1.21.1]"
 side="BOTH"
+[[dependencies.create_military_integration]]
+modId="cbc_more_content"
+type="optional"
+versionRange="[1.2.1]"
+side="BOTH"

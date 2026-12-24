@@ -22,6 +22,24 @@ public final class NativeRadarNetworkBinding {
 
     private NativeRadarNetworkBinding() {}
 
+    /** Current single-emitter view used by optional consumers that expose contacts through a native monitor. */
+    public static boolean singleRadarControllerCurrent(ServerLevel level, BlockPos controllerPos, UUID consumerOwner) {
+        if (level == null || controllerPos == null || consumerOwner == null || level.getServer() == null ||
+                !level.getServer().isSameThread() || !level.hasChunkAt(controllerPos)) return false;
+        try {
+            BlockEntity controller = level.getBlockEntity(controllerPos);
+            if (!(controller instanceof NetworkFiltererBlockEntity)) return false;
+            Actor currentOwner = CombatServices.actor(level, controllerPos);
+            if (!CombatServices.identityConfirmed(level, currentOwner) ||
+                    !consumerOwner.equals(currentOwner.owner())) return false;
+            RadarNetworkView view = RadarNetworkApi.getNetworkView(level, controllerPos).orElse(null);
+            if (view == null || view.radarPositions().size() != 1) return false;
+            return currentNetworkContains(level, controllerPos, view.radarPositions().iterator().next(), consumerOwner);
+        } catch (RuntimeException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
     /** The context view and the current API view must both describe the same single-radar network. */
     public static boolean selectedNetworkIsCurrent(ServerLevel level, BlockPos controllerPos,
                                                    RadarNetworkView selectedView, BlockPos radarPos,
