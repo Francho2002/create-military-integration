@@ -1,7 +1,5 @@
 package local.cmi.core;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.lang.reflect.Method;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -28,7 +26,7 @@ public final class WarnauticsNativeControls {
     // RocketPodBlock adds at most 0.006 per axis to its native muzzle point.
     private static final double ROCKET_POD_NATIVE_JITTER = 0.006000001;
     private static final double NATIVE_FRAME_POSITION_EPSILON = 1.0e-6;
-    private enum LaunchKind { ROCKET_POD, CRUISE_MISSILE }
+    private enum LaunchKind { ROCKET_POD, CRUISE_MISSILE, NATIVE_PASSTHROUGH }
     private record MountedLaunch(ServerLevel level, MountedBlockReference reference, Actor actor,
                                  BlockEntity component) {}
     private record MissileLaunchPlan(MountedLaunch launch, BlockPos position, BlockState state,
@@ -65,8 +63,7 @@ public final class WarnauticsNativeControls {
             this.guidanceTarget = guidanceTarget == null ? null : guidanceTarget.immutable();
         }
     }
-    private static final ThreadLocal<Deque<LaunchScope>> NATIVE_LAUNCH_SCOPES =
-            ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ScopedContextStack<LaunchScope> NATIVE_LAUNCH_SCOPES = new ScopedContextStack<>();
     private static final RejectedWarnauticsLaunch REJECTED_LAUNCH = new RejectedWarnauticsLaunch();
 
     /** Internal one-use abort caught only by the matching outer native-launch wrapper. */
@@ -226,8 +223,18 @@ public final class WarnauticsNativeControls {
         } catch (RuntimeException | LinkageError unavailable) {
             return false;
         }
-        if (reference.space() == MountedBlockReference.Space.WORLD && subLevel == null)
-            return nativeLaunch.getAsBoolean();
+        if (reference.space() == MountedBlockReference.Space.WORLD && subLevel == null) {
+            // Mask any outer mounted launch scope while the native land path runs.
+            // A resolver reached from this call must not borrow mounted authority.
+            LaunchScope passThrough = new LaunchScope(LaunchKind.NATIVE_PASSTHROUGH, null, position, state,
+                    null, false, null, null, null);
+            pushLaunchScope(passThrough);
+            try {
+                return nativeLaunch.getAsBoolean();
+            } finally {
+                popLaunchScope(passThrough);
+            }
+        }
         MountedLaunch launch = currentMountedLaunch(level, position, "cbc_more_content:rocket_pod");
         boolean currentComponent = launch != null && subLevel != null &&
                 reference.space() == MountedBlockReference.Space.SABLE &&
@@ -453,34 +460,24 @@ public final class WarnauticsNativeControls {
     }
 
     private static void pushLaunchScope(LaunchScope scope) {
-        NATIVE_LAUNCH_SCOPES.get().push(scope);
+        NATIVE_LAUNCH_SCOPES.push(scope);
     }
 
     private static void popLaunchScope(LaunchScope scope) {
-        Deque<LaunchScope> scopes = NATIVE_LAUNCH_SCOPES.get();
-        if (scopes.peek() == scope) scopes.pop();
-        else scopes.removeFirstOccurrence(scope);
-        if (scopes.isEmpty()) NATIVE_LAUNCH_SCOPES.remove();
+        NATIVE_LAUNCH_SCOPES.pop(scope);
     }
 
     private static LaunchScope activeLaunchScope(ServerLevel level, LaunchKind kind) {
-        Deque<LaunchScope> scopes = NATIVE_LAUNCH_SCOPES.get();
-        LaunchScope scope = scopes.peek();
-        if (scope == null) {
-            NATIVE_LAUNCH_SCOPES.remove();
+        LaunchScope scope = NATIVE_LAUNCH_SCOPES.peek();
+        if (scope == null || !WarnauticsNativeControlsPolicy.launchScopeMatches(scope.kind.name(), kind.name()))
             return null;
-        }
-        return scope.kind == kind && scope.launch.level() == level ? scope : null;
+        return scope.launch != null && scope.launch.level() == level ? scope : null;
     }
 
     private static LaunchScope activeCruiseLaunchScope() {
-        Deque<LaunchScope> scopes = NATIVE_LAUNCH_SCOPES.get();
-        LaunchScope scope = scopes.peek();
-        if (scope == null) {
-            NATIVE_LAUNCH_SCOPES.remove();
-            return null;
-        }
-        return scope.kind == LaunchKind.CRUISE_MISSILE ? scope : null;
+        LaunchScope scope = NATIVE_LAUNCH_SCOPES.peek();
+        return scope != null && WarnauticsNativeControlsPolicy.launchScopeMatches(
+                scope.kind.name(), LaunchKind.CRUISE_MISSILE.name()) ? scope : null;
     }
 
     private static boolean launchStillCurrent(LaunchScope scope) {

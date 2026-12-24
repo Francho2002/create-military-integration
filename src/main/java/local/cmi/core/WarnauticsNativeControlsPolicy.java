@@ -25,6 +25,12 @@ public final class WarnauticsNativeControlsPolicy {
 
     private WarnauticsNativeControlsPolicy() {}
 
+    /** A native pass-through scope deliberately masks any outer managed launch scope. */
+    public static boolean launchScopeMatches(String topKind, String requestedKind) {
+        return topKind != null && requestedKind != null && !"NATIVE_PASSTHROUGH".equals(topKind) &&
+                topKind.equals(requestedKind);
+    }
+
     public static boolean placementCaptureType(String registryId) {
         return registryId != null && PLACEMENT_COMPONENTS.contains(registryId);
     }

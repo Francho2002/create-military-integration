@@ -15,6 +15,13 @@ public final class CiwsPolicyRegression {
         UUID a=UUID.fromString("00000000-0000-0000-0000-000000000001");
         UUID b=UUID.fromString("00000000-0000-0000-0000-000000000002");
         UUID own=UUID.fromString("00000000-0000-0000-0000-000000000003");
+        check(CiwsPolicy.mountedActuationAllowed(true,false,false),"terrestrial CIWS path remains available under its existing gates");
+        check(!CiwsPolicy.mountedActuationAllowed(false,false,false) &&
+                        !CiwsPolicy.mountedActuationAllowed(false,true,false) &&
+                        !CiwsPolicy.mountedActuationAllowed(false,false,true),
+                "mounted CIWS remains blocked if either firing geometry or reservation identity is unverified");
+        check(CiwsPolicy.mountedActuationAllowed(false,true,true),
+                "mounted CIWS policy requires both independently accredited prerequisites");
         check(CiwsPolicy.projectileId(true,a.toString(),101,100).equals(a),"real PROJECTILE UUID");
         check(CiwsPolicy.projectileId(false,a.toString(),101,100)==null,"non-projectile track");
         check(CiwsPolicy.projectileId(true,null,101,100)==null,"absent track id");
@@ -79,6 +86,8 @@ public final class CiwsPolicyRegression {
         reservations.release(a,own); check(reservations.reserve(a,b,11,5),"release permits another CIWS");
         check(reservations.reserve(a,own,17,5),"expired reservation can be reused");
         String coordinator=Files.readString(Path.of("src/main/java/local/cmi/weapons/CiwsCoordinator.java"));
+        check(coordinator.contains("CiwsPolicy.mountedActuationAllowed(mainLevel(level, mount.getBlockPos()), false, false)"),
+                "production tick supplies no unverified mounted firing geometry or reservation authority");
         check(coordinator.contains("TrackCategory.PROJECTILE") && coordinator.contains("radar.getTracks()"),"physical radar authority");
         check(coordinator.indexOf("withinBudget(++scanned, MAX_TRACKS)")<coordinator.indexOf("t.trackCategory() != TrackCategory.PROJECTILE"),"entire radar snapshot has a bounded iteration");
         check(!coordinator.contains("CombatServices.contacts(")&&!coordinator.contains("getAllEntities(")&&!coordinator.contains("Sensor.scan("),"no global sensor");

@@ -33,7 +33,14 @@ public final class RadarSpearMode {
 
     /** Current storage-space projectile spawn coordinates have no verified Sable physical transform, so managed Sable launches stay closed. */
     public static boolean managedLaunchSourceAllowed(MountedBlockReference.Space space) {
-        return space == MountedBlockReference.Space.WORLD;
+        return managedLaunchFrameAllowed(space, false);
+    }
+
+    /** The native Warium spawn must be tied to the live physical pose before a mounted managed launch can proceed. */
+    public static boolean managedLaunchFrameAllowed(MountedBlockReference.Space space,
+                                                    boolean exactNativeFrameMatchesLivePose) {
+        return space == MountedBlockReference.Space.WORLD ||
+                (space == MountedBlockReference.Space.SABLE && exactNativeFrameMatchesLivePose);
     }
 
     /** Resolve a launcher's optional explicit warhead profile without changing legacy defaults. */

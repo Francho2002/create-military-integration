@@ -50,5 +50,14 @@ if ($recoil -notmatch '(?s)boolean spawn\(.*?Level.addFreshEntity:') { throw 'Sp
 $launch = Listing $Artifact 'local.cmi.mixin.missiles.RadarSpearLaunchMixin' '-s'
 RequireDescriptor $launch 'cmi$captureLaunch' '(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/projectile/Projectile;Lnet/minecraft/core/BlockPos;Lcom/wariumce/util/BlockWeaponRecoil$Weapon;)Z'
 $launchSource = Get-Content -Raw -LiteralPath "$PSScriptRoot/../src/main/java/local/cmi/mixin/missiles/RadarSpearLaunchMixin.java"
-if ($launchSource -notmatch 'ordinal\s*=\s*3') { throw 'Radar spawn redirect ordinal changed' }
+if ($launchSource -notmatch 'ordinal\s*=\s*3' -or $launchSource -notmatch 'captureLaunch\(server, projectile, pos, weapon\)') { throw 'Radar spawn redirect target or exact Weapon argument changed' }
+$bridge = Listing $Artifact 'local.cmi.missiles.RadarSpearBridge' '-s'
+RequireDescriptor $bridge 'captureLaunch' '(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/core/BlockPos;Lcom/wariumce/util/BlockWeaponRecoil$Weapon;)Z'
+$recoilSpawnStart = $recoil.IndexOf('boolean spawn(', [StringComparison]::Ordinal)
+$recoilSpawn = if ($recoilSpawnStart -ge 0) { $recoil.Substring($recoilSpawnStart) } else { '' }
+if (-not $recoilSpawn -or $recoilSpawn -notmatch 'Level\.addFreshEntity' -or $recoilSpawn -notmatch 'SableRecoil\.apply') { throw 'Pinned BlockWeaponRecoil spawn insertion/recoil route changed' }
+foreach ($unsupportedFrameOperation in @('Entity.setPos', 'Entity.setDeltaMovement', 'resolveLaunch', 'Pose3dc.transform')) {
+    if ($recoilSpawn.Contains($unsupportedFrameOperation)) { throw "Unexpected physical launch-frame transform in BlockWeaponRecoil.spawn: $unsupportedFrameOperation" }
+}
+'OK: BlockWeaponRecoil.spawn inserts the already-positioned native projectile and applies recoil only; it supplies no verified Sable projectile frame transform.'
 'OK: Radar launch factory, fourth spawn, insertion and block replacement order; mixins not applied.'

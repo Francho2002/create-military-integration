@@ -39,6 +39,8 @@ public final class RadarSpearModeRegression {
         require(!RadarSpearMode.configurationOwnerMatches(new CompoundTag(), configuredOwner));
         require(RadarSpearMode.managedLaunchSourceAllowed(local.cmi.core.MountedBlockReference.Space.WORLD));
         require(!RadarSpearMode.managedLaunchSourceAllowed(local.cmi.core.MountedBlockReference.Space.SABLE));
+        require(RadarSpearMode.managedLaunchFrameAllowed(local.cmi.core.MountedBlockReference.Space.SABLE, true));
+        require(!RadarSpearMode.managedLaunchFrameAllowed(local.cmi.core.MountedBlockReference.Space.SABLE, false));
         require(!RadarSpearMode.managedLaunchSourceAllowed(null));
         CompoundTag managed = new CompoundTag();
         managed.putBoolean("cmiManaged", true);
@@ -66,12 +68,13 @@ public final class RadarSpearModeRegression {
         require(bridge.contains("reference.actor(level)"));
         require(bridge.contains("RadarSpearMode.configurationOwnerMatches(source, actor.owner())"));
         require(bridge.contains("level.getBlockEntity(pos) != launcher"));
-        require(bridge.contains("mounted_physical_spawn_contract_unverified"));
+        require(bridge.contains("mounted_native_spawn_frame_unverified") && bridge.contains("managedLaunchFrameAllowed(reference.space(), false)"));
+        require(bridge.contains("weapon != BlockWeaponRecoil.Weapon.MISSILE"));
         require(bridge.contains("!CombatServices.recordLaunchAttribution(t,level,actor)"));
         require(bridge.contains("CombatServices.clearLaunchAttribution(t);") && !bridge.contains("CombatServices.markLaunchAttribution("));
         require(bridge.contains("RadarSpearAreaDamage.impact(level, missile, hit, from, to)"));
         String hook = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/mixin/missiles/RadarSpearLaunchMixin.java"));
-        require(hook.contains("ordinal = 3") && hook.contains("captureLaunch(server, projectile, pos)"));
+        require(hook.contains("ordinal = 3") && hook.contains("captureLaunch(server, projectile, pos, weapon)"));
         String entityHook = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/mixin/missiles/RadarSpearEntityMixin.java"));
         require(entityHook.contains("RadarSpearBridge.preflight(server, self)"));
         String automation = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/local/cmi/missiles/RadarSpearAutomation.java"));

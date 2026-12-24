@@ -129,23 +129,28 @@ public final class NativeControlsIntegrationRegression {
         String networkBinding = Files.readString(Path.of("src/main/java/local/cmi/core/NativeRadarNetworkBinding.java"));
         check(networkBinding.contains("RadarNetworkApi.getNetworkView") &&
                         networkBinding.contains("RadarNetworkApi.getNetworkController") &&
-                        networkBinding.contains("level.hasChunkAt(controllerPos)") &&
-                        networkBinding.contains("persistedNetworkIsCurrent"),
-                "stored weapon references retain authority only while the loaded native network still contains the radar");
+                        networkBinding.contains("MountedBlockReference.currentForLoadedComponent") &&
+                        networkBinding.contains("resolvePersisted") && networkBinding.contains("ASSOCIATION_VERSION"),
+                "the complete consumer/controller/radar reference tuple is re-resolved against the loaded native network");
         check(controls.contains("canHandleBlockControl") && controls.contains("CIWS_BEHAVIOUR_TYPE") &&
                         controls.contains("event.remove(CIWS_BEHAVIOUR_TYPE)") &&
                         controls.contains("getType() { return CIWS_BEHAVIOUR_TYPE; }"),
                 "block interactions respect cancellation and use a private Create behavior type to avoid collisions");
         String coordinator = Files.readString(Path.of("src/main/java/local/cmi/weapons/CiwsCoordinator.java"));
         String spearSource = Files.readString(Path.of("src/main/java/local/cmi/missiles/RadarSpearAutomation.java"));
-        check(coordinator.contains("persistedNetworkIsCurrent") && spearSource.contains("persistedNetworkIsCurrent") &&
+        check(coordinator.contains("resolvePersisted") && spearSource.contains("resolvePersisted") &&
                         coordinator.contains("NativeRadarNetworkBinding.write") && spearSource.contains("NativeRadarNetworkBinding.write"),
-                "both CIWS and Radar Spear consumers validate and persist the native network identity");
+                "both CIWS and Radar Spear consumers resolve all three endpoint references before using the native network");
+        check(coordinator.contains("CiwsPolicy.mountedActuationAllowed(mainLevel(level, mount.getBlockPos()), false, false)") &&
+                        coordinator.contains("CiwsPolicy.mountedActuationAllowed(mainLevel(level, pos), false, false)"),
+                "CIWS bind/enable/tick paths provide no unverified mounted geometry or reservation evidence");
         check(service.contains("selectedEndpointStillValid") && service.contains("resolved.blockEntity() != previous.component()"),
                 "a distant first Data Link endpoint is rechecked by instance and owner without requiring simultaneous reach");
-        check(links.contains("RadarDataLinkEndpointType.CUSTOM") && links.contains("CombatServices.sableSubLevelAt") &&
-                        !links.contains("MountedBlockReference.sable("),
-                "only loaded world endpoints are exposed and the Sable execution route remains closed");
+        check(links.contains("RadarDataLinkEndpointType.CUSTOM") &&
+                        links.contains("currentForLoadedComponent(level, controller)") &&
+                        links.contains("currentForLoadedComponent(level, component)") &&
+                        links.contains("controllerReference().equals(current)"),
+                "native Data Link selections retain current typed mounted references and revalidate them at the second endpoint");
         check(controls.contains("reference.space() == MountedBlockReference.Space.SABLE") &&
                         controls.contains("component instanceof com.wariumce.block.entity.RadarSpearMissileHardpointBlockEntity") &&
                         controls.contains("component instanceof com.wariumce.block.entity.EmptyMissileHardpointBlockEntity") &&

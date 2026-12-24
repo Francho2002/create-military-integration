@@ -67,7 +67,7 @@ public final class RadarSpearAutomation {
     public static String enableError(ServerLevel level, BlockPos pos, UUID player) {
         BlockEntity be = level.getBlockEntity(pos);
         if (!(be instanceof RadarSpearMissileHardpointBlockEntity)) return "position is not a loaded Radar Spear hardpoint";
-        if (mountedOrUnknown(level, pos)) return "automatic Radar Spear fire is unavailable for Sable-mounted hardpoints until the native radar link is verified";
+        if (mountedOrUnknown(level, pos)) return "automatic Radar Spear fire is unavailable for Sable-mounted hardpoints until the native projectile spawn is verified against the live physical pose";
         CompoundTag data = be.getPersistentData();
         Actor owner = CombatServices.actor(level, pos);
         if (owner.owner() == null || !owner.owner().equals(player)) return "the hardpoint must have this player's CMI ownership";
@@ -101,9 +101,9 @@ public final class RadarSpearAutomation {
         if (radarOwner.owner() == null || !radarOwner.owner().equals(launcherOwner.owner())) return "radar and hardpoint must have the same known CMI owner";
         IRadar radar = (IRadar) radarBe;
         if (!radar.isRunning()) return "the selected physical radar is not running";
-        if (!NativeRadarNetworkBinding.write(data, level, networkControllerPos, radarPos, RADAR_DIM, RADAR_POS,
-                launcherOwner.owner())) return "controller, radar and hardpoint must retain the same confirmed owner and native network";
-        data.put("cmiRadarReference", MountedBlockReference.world(level.dimension().location(), radarPos).save());
+        if (!NativeRadarNetworkBinding.write(data, level, launcher, networkControllerPos, radarPos,
+                RADAR_DIM, RADAR_POS, launcherOwner.owner()))
+            return "consumer, controller and radar must retain current references, the same confirmed owner and native network";
         clearLock(data);
         launcher.setChanged();
         return null;
@@ -280,18 +280,12 @@ public final class RadarSpearAutomation {
     private record RadarBinding(IRadar radar, String error) {}
     private static RadarBinding radarBinding(ServerLevel level, BlockPos hardpoint, BlockEntity launcher) {
         CompoundTag data = launcher.getPersistentData();
-        if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new RadarBinding(null, "select a running radar in the Create: Radars Data Link network first");
-        if (!level.dimension().location().toString().equals(data.getString(RADAR_DIM))) return new RadarBinding(null, "the linked radar must be in the hardpoint's current dimension");
         Actor launcherOwner = CombatServices.actor(level, hardpoint);
-        if (!NativeRadarNetworkBinding.persistedNetworkIsCurrent(level, data, RADAR_DIM, RADAR_POS, launcherOwner.owner()))
-            return new RadarBinding(null, "linked radar is no longer a member of its selected native Data Link network");
-        BlockPos radarPos = BlockPos.of(data.getLong(RADAR_POS));
-        if (!level.hasChunkAt(radarPos)) return new RadarBinding(null, "the linked radar chunk is not loaded");
-        BlockEntity radarBe = level.getBlockEntity(radarPos);
-        if (!realRadar(radarBe)) return new RadarBinding(null, "the linked physical radar is missing or no longer a supported radar block");
-        Actor radarOwner = CombatServices.actor(level, radarPos);
-        if (launcherOwner.owner() == null || radarOwner.owner() == null || !launcherOwner.owner().equals(radarOwner.owner())) return new RadarBinding(null, "radar/hardpoint ownership is missing or no longer compatible");
-        IRadar radar = (IRadar) radarBe;
+        NativeRadarNetworkBinding.CurrentBinding current = NativeRadarNetworkBinding.resolvePersisted(
+                level, data, launcher, RADAR_DIM, RADAR_POS, launcherOwner.owner()).orElse(null);
+        if (current == null) return new RadarBinding(null, "linked radar association is incomplete, stale or no longer a member of its native network");
+        if (!realRadar(current.radar())) return new RadarBinding(null, "the linked physical radar is missing or no longer a supported radar block");
+        IRadar radar = (IRadar) current.radar();
         if (!radar.isRunning()) return new RadarBinding(null, "the linked physical radar is stopped");
         return new RadarBinding(radar, null);
     }

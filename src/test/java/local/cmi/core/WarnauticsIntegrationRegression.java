@@ -18,12 +18,33 @@ public final class WarnauticsIntegrationRegression {
 
     public static void main(String[] args) {
         ownershipAndNativeConfigurationBoundary();
+        launchScopeIsolation();
         projectileRecognitionAndNeutralizationSeparation();
         targetAuthorizationBoundary();
         mountedAircraftLaunchBoundary();
         entityAndBlockEffectBoundary();
         nativeBombEffectFlows();
         System.out.println("Warnautics integration regression passed: " + assertions + " assertions");
+    }
+
+    private static void launchScopeIsolation() {
+        ScopedContextStack<String> scopes = new ScopedContextStack<>();
+        String outerMounted = "ROCKET_POD";
+        String nativePassThrough = "NATIVE_PASSTHROUGH";
+        scopes.push(outerMounted);
+        check(WarnauticsNativeControlsPolicy.launchScopeMatches(scopes.peek(), "ROCKET_POD"),
+                "a mounted frame is visible to its own active native operation");
+        scopes.push(nativePassThrough);
+        check("NATIVE_PASSTHROUGH".equals(scopes.peek()) &&
+                        !WarnauticsNativeControlsPolicy.launchScopeMatches(scopes.peek(), "ROCKET_POD") &&
+                        !WarnauticsNativeControlsPolicy.launchScopeMatches(scopes.peek(), "CRUISE_MISSILE"),
+                "a nested land launch pass-through masks both mounted launch kinds");
+        scopes.pop(nativePassThrough);
+        check(WarnauticsNativeControlsPolicy.launchScopeMatches(scopes.peek(), "ROCKET_POD"),
+                "leaving native pass-through restores only the still-active outer scope");
+        scopes.pop(outerMounted);
+        check(scopes.peek() == null && !WarnauticsNativeControlsPolicy.launchScopeMatches(scopes.peek(), "ROCKET_POD"),
+                "all launch context is removed after the outer scope completes");
     }
 
     private static void ownershipAndNativeConfigurationBoundary() {
@@ -113,7 +134,8 @@ public final class WarnauticsIntegrationRegression {
         check(controls.contains("CombatServices.recordLaunchAttribution(projectile.getPersistentData(), level, launcher)") &&
                         controls.contains("scope.launch.actor().owner().equals(launcher.owner())"),
                 "historical attribution is written only after spawn acceptance and uses the currently confirmed launcher owner");
-        check(controls.contains("ThreadLocal<Deque<LaunchScope>> NATIVE_LAUNCH_SCOPES") &&
+        check(controls.contains("ScopedContextStack<LaunchScope> NATIVE_LAUNCH_SCOPES") &&
+                        controls.contains("LaunchKind.NATIVE_PASSTHROUGH") &&
                         controls.contains("pushLaunchScope(scope)") && controls.contains("popLaunchScope(scope)") &&
                         controls.contains("finally {\n            popLaunchScope(scope);\n        }") &&
                         controls.contains("scope.frameCaptured || scope.nativeFrame == null") &&

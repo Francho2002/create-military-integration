@@ -1,5 +1,6 @@
 package local.cmi.missiles;
 
+import com.wariumce.util.BlockWeaponRecoil;
 import java.util.Comparator;
 import java.util.Optional;
 import java.util.List;
@@ -22,7 +23,7 @@ import net.minecraft.world.phys.BlockHitResult;
 public final class RadarSpearBridge {
     private RadarSpearBridge() {}
     /** Capture the exact projectile while the original hardpoint still exists. */
-    public static boolean captureLaunch(ServerLevel level, Entity missile, BlockPos pos) {
+    public static boolean captureLaunch(ServerLevel level, Entity missile, BlockPos pos, BlockWeaponRecoil.Weapon weapon) {
         BlockEntity launcher = level.getBlockEntity(pos);
         if (launcher == null) return true;
         CompoundTag source = launcher.getPersistentData();
@@ -38,18 +39,26 @@ public final class RadarSpearBridge {
             return false;
         }
         MountedBlockReference reference = MountedBlockReference.currentForLoadedComponent(level, launcher).orElse(null);
+        if (reference != null && !RadarSpearMode.managedLaunchFrameAllowed(reference.space(), false)) {
+            RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=mounted_native_spawn_frame_unverified launcher=" + pos +
+                    " framePosition=" + RadarSpearDiagnostics.vec(missile.position()) +
+                    " frameVelocity=" + RadarSpearDiagnostics.vec(missile.getDeltaMovement()));
+            return false;
+        }
         Actor actor = reference == null ? null : reference.actor(level);
         boolean automaticMalformed = source.contains("cmiRadarAuto") && !source.contains("cmiRadarAuto", net.minecraft.nbt.Tag.TAG_BYTE);
         if (actor == null || actor.owner() == null || !CombatServices.identityConfirmed(level, actor) ||
                 !RadarSpearMode.configurationOwnerMatches(source, actor.owner()) || automaticMalformed ||
-                !RadarSpearMode.managedLaunchSourceAllowed(reference == null ? null : reference.space()) ||
+                !RadarSpearMode.managedLaunchFrameAllowed(reference == null ? null : reference.space(), false) ||
+                weapon != BlockWeaponRecoil.Weapon.MISSILE ||
                 !RadarSpearMode.hasDesignation(source)) {
             String reason = actor == null || actor.owner() == null ? "owner_missing" :
                     !CombatServices.identityConfirmed(level, actor) ? "owner_unconfirmed" :
                     !RadarSpearMode.configurationOwnerMatches(source, actor.owner()) ? "configured_owner_changed" :
                     automaticMalformed ? "automatic_state_malformed" :
-                    !RadarSpearMode.managedLaunchSourceAllowed(reference == null ? null : reference.space())
-                            ? "mounted_physical_spawn_contract_unverified" : "designation_missing";
+                    !RadarSpearMode.managedLaunchFrameAllowed(reference == null ? null : reference.space(), false)
+                            ? "mounted_native_spawn_frame_unverified" :
+                    weapon != BlockWeaponRecoil.Weapon.MISSILE ? "native_weapon_kind_mismatch" : "designation_missing";
             RadarSpearDiagnostics.requested(missile, "launch_rejected", "reason=" + reason + " launcher=" + pos);
             return false;
         }

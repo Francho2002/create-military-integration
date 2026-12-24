@@ -37,7 +37,8 @@ public final class NativeRadarDataLinkControls {
     private static final Map<UUID, PendingSelection> PENDING = new HashMap<>();
 
     private record PendingSelection(UUID player, ResourceLocation dimension, BlockPos controllerPos,
-                                    BlockEntity controller, NativeConfigurationService.Authorization authorization,
+                                    BlockEntity controller, MountedBlockReference controllerReference,
+                                    NativeConfigurationService.Authorization authorization,
                                     InteractionHand hand, ItemStack dataLinkStack, long expiresAt) {}
 
     private NativeRadarDataLinkControls() {}
@@ -61,8 +62,8 @@ public final class NativeRadarDataLinkControls {
             PENDING.remove(playerId);
             return;
         }
-        BlockPos pos = event.getPos().immutable();
-        BlockEntity controller = level.getBlockEntity(pos);
+        BlockPos clickedPos = event.getPos().immutable();
+        BlockEntity controller = level.getBlockEntity(clickedPos);
         if (weaponEndpoint(controller)) return;
         if (!(controller instanceof NetworkFiltererBlockEntity)) {
             PENDING.remove(playerId);
@@ -72,8 +73,15 @@ public final class NativeRadarDataLinkControls {
         // A fresh source click replaces any older selection before authorization is evaluated.
         PENDING.remove(playerId);
 
+        MountedBlockReference controllerReference = MountedBlockReference.currentForLoadedComponent(level, controller).orElse(null);
+        MountedBlockReference.Resolved controllerResolved = controllerReference == null ? null : controllerReference.resolve(level).orElse(null);
+        if (controllerReference == null || controllerResolved == null || controllerResolved.blockEntity() != controller) {
+            player.displayClientMessage(Component.translatable("cmi.control.datalink.selection_expired"), true);
+            return;
+        }
+        BlockPos pos = controllerResolved.storedPosition();
         NativeConfigurationService.Authorization authorization = NativeConfigurationService.authorize(level, player,
-                MountedBlockReference.world(level.dimension().location(), pos), controller);
+                controllerReference, controller);
         if (!authorization.allowed()) {
             player.displayClientMessage(Component.translatable("cmi.control.datalink.select_denied"), true);
             return;
@@ -93,7 +101,7 @@ public final class NativeRadarDataLinkControls {
             return;
         }
         PENDING.put(playerId, new PendingSelection(playerId, level.dimension().location(), pos,
-                controller, authorization, event.getHand(), stack, level.getGameTime() + SELECTION_TTL_TICKS));
+                controller, controllerReference, authorization, event.getHand(), stack, level.getGameTime() + SELECTION_TTL_TICKS));
     }
 
     public static void clear(UUID player) {
@@ -118,7 +126,9 @@ public final class NativeRadarDataLinkControls {
                 held == pending.dataLinkStack(), held == pending.dataLinkStack(),
                 held != null && held.getItem() instanceof DataLinkBlockItem)) return false;
         ServerLevel level = player.serverLevel();
-        return level.hasChunkAt(pending.controllerPos()) && level.getBlockEntity(pending.controllerPos()) == pending.controller();
+        if (!level.hasChunkAt(pending.controllerPos()) || level.getBlockEntity(pending.controllerPos()) != pending.controller()) return false;
+        MountedBlockReference current = MountedBlockReference.currentForLoadedComponent(level, pending.controller()).orElse(null);
+        return pending.controllerReference().equals(current);
     }
 
     static boolean pendingSelectionMatches(UUID player, ResourceLocation dimension, BlockPos selected,
@@ -132,7 +142,6 @@ public final class NativeRadarDataLinkControls {
         try {
             BlockEntity component = level.getBlockEntity(pos);
             if (!weaponEndpoint(component)) return null;
-            if (level instanceof ServerLevel serverLevel && CombatServices.sableSubLevelAt(serverLevel, pos) != null) return null;
             return new RadarDataLinkEndpoint(pos.immutable(), RadarDataLinkEndpointType.CUSTOM);
         } catch (RuntimeException | LinkageError unavailable) {
             return null;
@@ -162,8 +171,9 @@ public final class NativeRadarDataLinkControls {
 
         ServerLevel level = context.level();
         BlockEntity component = level.getBlockEntity(context.clickedPos());
-        var targetAuthorization = NativeConfigurationService.authorize(level, player,
-                MountedBlockReference.world(level.dimension().location(), context.clickedPos()), component);
+        MountedBlockReference targetReference = MountedBlockReference.currentForLoadedComponent(level, component).orElse(null);
+        if (targetReference == null) return fail(context, "cmi.control.datalink.target_denied");
+        var targetAuthorization = NativeConfigurationService.authorize(level, player, targetReference, component);
         if (!targetAuthorization.allowed())
             return fail(context, "cmi.control.datalink.target_denied");
         if (!pending.authorization().owner().owner().equals(targetAuthorization.owner().owner()))

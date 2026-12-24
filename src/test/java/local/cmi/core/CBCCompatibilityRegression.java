@@ -2,6 +2,7 @@ package local.cmi.core;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.UUID;
 import local.cmi.weapons.WeaponAdapters;
 import net.minecraft.nbt.CompoundTag;
@@ -27,6 +28,7 @@ public final class CBCCompatibilityRegression {
         projectileFamilies();
         firingAndNeutralization();
         radarAuthority();
+        radarAssociationPersistence();
         componentIdentity();
         System.out.println("CBC compatibility regression passed: " + assertions + " assertions");
     }
@@ -119,6 +121,60 @@ public final class CBCCompatibilityRegression {
         check(!NativeRadarNetworkBinding.storedBindingIdentityMatches(tag, OTHER, CONTROLLER, RADAR) &&
                         !NativeRadarNetworkBinding.storedBindingIdentityMatches(new CompoundTag(), OWNER, CONTROLLER, RADAR),
                 "owner changes and legacy position-only references require a fresh link");
+    }
+
+    private static void radarAssociationPersistence() {
+        var dimension = net.minecraft.resources.ResourceLocation.parse("minecraft:overworld");
+        var consumer = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(10, 64, 10));
+        var controllerIdentity = new MountedComponentIdentity.Identity(CONTROLLER, dimension,
+                net.minecraft.resources.ResourceLocation.parse("create_radar:network_filterer"));
+        var radarIdentity = new MountedComponentIdentity.Identity(RADAR, dimension,
+                net.minecraft.resources.ResourceLocation.parse("create_radar:stationary_radar"));
+        var controller = MountedBlockReference.sable(dimension, UUID.fromString("15328d4d-2a55-4ea9-9b1c-2e599d2469fa"),
+                new net.minecraft.core.BlockPos(4, 65, 6), controllerIdentity, OWNER);
+        var radar = MountedBlockReference.sable(dimension, UUID.fromString("c40f4e10-aa96-40c0-b093-e4a3c35a32e8"),
+                new net.minecraft.core.BlockPos(9, 65, 6), radarIdentity, OWNER);
+        UUID consumerInstance = UUID.fromString("ab02258b-568b-4b27-bdc9-48b3b528ec52");
+        CompoundTag data = new CompoundTag();
+        data.putString("keep", "unrelated");
+        CompoundTag association = NativeRadarNetworkBinding.associationTag(consumer, controller, radar,
+                OWNER, consumerInstance, CONTROLLER, RADAR);
+        check(association != null, "association writer accepts complete typed consumer/controller/radar references");
+        data.put(NativeRadarNetworkBinding.ASSOCIATION, association);
+        check(NativeRadarNetworkBinding.associationIdentityMatches(data, consumer, controller, radar,
+                        OWNER, OWNER, OWNER, OWNER, consumerInstance, CONTROLLER, RADAR) &&
+                        "unrelated".equals(data.getString("keep")),
+                "three endpoint references and current owner/generation/emitter survive the production NBT contract");
+        check(!NativeRadarNetworkBinding.associationIdentityMatches(data, consumer, controller, radar,
+                        OWNER, OTHER, OWNER, OWNER, consumerInstance, CONTROLLER, RADAR) &&
+                        !NativeRadarNetworkBinding.associationIdentityMatches(data, consumer, controller, radar,
+                                OWNER, OWNER, OWNER, OWNER, UUID.randomUUID(), CONTROLLER, RADAR) &&
+                        !NativeRadarNetworkBinding.associationIdentityMatches(data, consumer, controller, radar,
+                                OWNER, OWNER, OWNER, OWNER, consumerInstance, UUID.randomUUID(), RADAR) &&
+                        !NativeRadarNetworkBinding.associationIdentityMatches(data, consumer, controller, radar,
+                                OWNER, OWNER, OWNER, OWNER, consumerInstance, CONTROLLER, UUID.randomUUID()),
+                "consumer, controller and radar replacement or ownership change independently revokes the binding");
+        CompoundTag legacy = new CompoundTag();
+        legacy.putLong(NativeRadarNetworkBinding.CONTROLLER_POS, 1L);
+        legacy.putUUID(NativeRadarNetworkBinding.CONTROLLER_INSTANCE, CONTROLLER);
+        legacy.putUUID(NativeRadarNetworkBinding.RADAR_EMITTER, RADAR);
+        legacy.putUUID(NativeRadarNetworkBinding.BOUND_OWNER, OWNER);
+        check(!NativeRadarNetworkBinding.associationIdentityMatches(legacy, consumer, controller, radar,
+                        OWNER, OWNER, OWNER, OWNER, consumerInstance, CONTROLLER, RADAR),
+                "legacy position and generation fields without all three references do not regain authority");
+        check(NativeRadarNetworkBinding.nativeNetworkMembershipMatches(new net.minecraft.core.BlockPos(1, 64, 1),
+                        new net.minecraft.core.BlockPos(5, 64, 1), Set.of(new net.minecraft.core.BlockPos(5, 64, 1))) &&
+                        !NativeRadarNetworkBinding.nativeNetworkMembershipMatches(new net.minecraft.core.BlockPos(1, 64, 1),
+                                new net.minecraft.core.BlockPos(5, 64, 1), Set.of()) &&
+                        !NativeRadarNetworkBinding.nativeNetworkMembershipMatches(new net.minecraft.core.BlockPos(1, 64, 1),
+                                new net.minecraft.core.BlockPos(5, 64, 1), Set.of(new net.minecraft.core.BlockPos(5, 64, 1),
+                                        new net.minecraft.core.BlockPos(6, 64, 1))),
+                "native membership accepts exactly the bound radar and rejects empty or multi-radar networks");
+        var landController = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(20, 64, 20));
+        var landRadar = MountedBlockReference.world(dimension, new net.minecraft.core.BlockPos(24, 64, 20));
+        check(NativeRadarNetworkBinding.associationTag(consumer, landController, landRadar, OWNER,
+                        consumerInstance, CONTROLLER, RADAR) != null,
+                "the new three-reference contract retains the existing terrestrial controller/radar path");
     }
 
     private static void componentIdentity() {

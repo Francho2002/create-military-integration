@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 public abstract class RadarSpearLaunchMixin {
     @Redirect(method = "execute", at = @At(value = "INVOKE", target = "Lcom/wariumce/util/BlockWeaponRecoil;spawn(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/projectile/Projectile;Lnet/minecraft/core/BlockPos;Lcom/wariumce/util/BlockWeaponRecoil$Weapon;)Z", ordinal = 3, remap = false), remap = false)
     private static boolean cmi$captureLaunch(Level level, Projectile projectile, BlockPos pos, BlockWeaponRecoil.Weapon weapon) {
-        if (level instanceof ServerLevel server && !RadarSpearBridge.captureLaunch(server, projectile, pos)) return false;
+        if (level instanceof ServerLevel server && !RadarSpearBridge.captureLaunch(server, projectile, pos, weapon)) return false;
         return BlockWeaponRecoil.spawn(level, projectile, pos, weapon);
     }
 }

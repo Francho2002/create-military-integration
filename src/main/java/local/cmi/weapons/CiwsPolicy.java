@@ -9,6 +9,12 @@ import local.cmi.core.Relation;
 public final class CiwsPolicy {
     private CiwsPolicy() {}
 
+    /** Mounted firing remains blocked until both native muzzle geometry and reservation identity are proven. */
+    public static boolean mountedActuationAllowed(boolean mainWorld, boolean firingGeometryAccredited,
+                                                  boolean reservationIdentityAccredited) {
+        return mainWorld || (firingGeometryAccredited && reservationIdentityAccredited);
+    }
+
     public record Candidate(UUID id, long scannedAt, double closestTime, double distanceSquared) {}
     public record Lock(UUID target, long lastScan, int samples) {
         public static Lock empty() { return new Lock(null, Long.MIN_VALUE, 0); }

@@ -139,11 +139,11 @@ public final class CiwsCoordinator {
         if (radarOwner.owner() == null || !actor.owner().equals(radarOwner.owner())) return "radar and mount must have the same known CMI owner";
         if (!running((IRadar)radarBe)) return "radar is stopped or unavailable";
         CompoundTag data = mount.getPersistentData();
-        if (!NativeRadarNetworkBinding.write(data, level, networkControllerPos, radarPos, RADAR_DIM, RADAR_POS, actor.owner()))
-            return "controller, radar and mount must retain the same confirmed owner and native network";
+        if (!NativeRadarNetworkBinding.write(data, level, mount, networkControllerPos, radarPos,
+                RADAR_DIM, RADAR_POS, actor.owner()))
+            return "consumer, controller and radar must retain current references, the same confirmed owner and native network";
         clearLock(level, mount);
         MOTION.clearMount(level.dimension().location().toString(), mountPos.asLong());
-        data.put("cmiRadarReference", MountedBlockReference.world(level.dimension().location(), radarPos).save());
         clearDeferred(data);
         mount.setChanged();
         return null;
@@ -183,7 +183,8 @@ public final class CiwsCoordinator {
     public static String enableError(ServerLevel level, BlockPos pos, UUID player) {
         BlockEntity be = level.hasChunkAt(pos) ? level.getBlockEntity(pos) : null;
         if (!(be instanceof CompactCannonMountBlockEntity mount)) return "mount must be a loaded Neo Warfare compact mount";
-        if (!mainLevel(level, pos)) return "Sable plot-mounted CIWS is not supported";
+        if (!CiwsPolicy.mountedActuationAllowed(mainLevel(level, pos), false, false))
+            return "Sable plot-mounted CIWS remains unavailable until firing geometry and reservation identity are verified";
         Actor actor = CombatServices.actor(level, pos);
         if (!ownedBy(mount, actor, player)) return "the mount needs a confirmed owner captured during placement";
         var cannon = WeaponAdapters.compactContraption(mount);
@@ -230,7 +231,8 @@ public final class CiwsCoordinator {
         Actor actor = CombatServices.actor(level, mount.getBlockPos());
         var cannon = WeaponAdapters.compactContraption(mount);
         Binding binding = binding(level, mount);
-        if (!mainLevel(level, mount.getBlockPos()) || binding.error() != null || !baseReady(level, mount, cannon, actor)) {
+        if (!CiwsPolicy.mountedActuationAllowed(mainLevel(level, mount.getBlockPos()), false, false) ||
+                binding.error() != null || !baseReady(level, mount, cannon, actor)) {
             clearLock(level, mount); MOTION.clearMount(dimension, mount.getBlockPos().asLong()); return;
         }
         // Keep the conservative post-request flight reservation until its predicted arrival while
@@ -368,7 +370,8 @@ public final class CiwsCoordinator {
             BlockPos radarPos, PitchOrientedContraptionEntity cannon, Actor expectedActor) {
         if (level == null || mountPos == null || radarPos == null || cannon == null || expectedActor == null ||
                 expectedActor.owner() == null || !level.getServer().isSameThread() ||
-                !mainLevel(level, mountPos) || !mainLevel(level, radarPos)) return false;
+                !CiwsPolicy.mountedActuationAllowed(mainLevel(level, mountPos), false, false) ||
+                !mainLevel(level, radarPos)) return false;
         BlockEntity be = level.hasChunkAt(mountPos) ? level.getBlockEntity(mountPos) : null;
         if (!(be instanceof CompactCannonMountBlockEntity mount) || !controls(mount) || mount.getLevel() != level ||
                 !expectedActor.equals(CombatServices.actor(level, mountPos)) ||
@@ -648,18 +651,13 @@ public final class CiwsCoordinator {
 
     private static Binding binding(ServerLevel level, CompactCannonMountBlockEntity mount) {
         CompoundTag data = mount.getPersistentData();
-        if (!data.contains(RADAR_DIM, Tag.TAG_STRING) || !data.contains(RADAR_POS, Tag.TAG_LONG)) return new Binding(null, "select a running radar in the Create: Radars Data Link network first");
-        if (!level.dimension().location().toString().equals(data.getString(RADAR_DIM))) return new Binding(null, "radar must be in this dimension");
         Actor owner = CombatServices.actor(level, mount.getBlockPos());
-        if (!NativeRadarNetworkBinding.persistedNetworkIsCurrent(level, data, RADAR_DIM, RADAR_POS, owner.owner()))
-            return new Binding(null, "linked radar is no longer a member of its selected native Data Link network");
-        BlockPos pos = BlockPos.of(data.getLong(RADAR_POS));
-        if (!level.hasChunkAt(pos) || !mainLevel(level, pos)) return new Binding(null, "radar chunk missing or radar is in a Sable plot");
-        BlockEntity be = level.getBlockEntity(pos);
-        if (!realRadar(be)) return new Binding(null, "linked physical radar is missing");
-        Actor radarOwner = CombatServices.actor(level, pos);
-        if (owner.owner() == null || radarOwner.owner() == null || !owner.owner().equals(radarOwner.owner())) return new Binding(null, "radar/mount owner mismatch");
-        IRadar radar = (IRadar)be;
+        NativeRadarNetworkBinding.CurrentBinding current = NativeRadarNetworkBinding.resolvePersisted(
+                level, data, mount, RADAR_DIM, RADAR_POS, owner.owner()).orElse(null);
+        if (current == null) return new Binding(null, "linked radar association is incomplete, stale or no longer a member of its native network");
+        if (!mainLevel(level, current.radar().getBlockPos())) return new Binding(null, "radar chunk missing or radar is in a Sable plot");
+        if (!realRadar(current.radar())) return new Binding(null, "linked physical radar is missing");
+        IRadar radar = (IRadar)current.radar();
         return running(radar) ? new Binding(radar, null) : new Binding(null, "linked radar is not running");
     }
 
